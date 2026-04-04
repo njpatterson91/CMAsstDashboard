@@ -1,15 +1,33 @@
-fastapi>=0.104.0
-uvicorn>=0.24.0
-sqlalchemy>=2.0.0
-alembic>=1.13.0
-pydantic>=2.5.0
-pydantic-settings>=2.1.0
-python-jose>=3.3.0
-passlib>=1.7.4
-bcrypt>=4.0.1
-python-multipart>=0.0.6
-PyPDF2>=3.0.1
-pillow>=10.0.0
-pdf2image>=1.16.0
-python-dotenv>=1.0.0
-reportlab>=4.0.0
+# Core framework
+fastapi==0.129.0
+uvicorn==0.40.0
+pydantic==2.12.5
+
+# Database
+sqlalchemy==2.0.46
+alembic==1.18.4
+
+# Auth
+python-jose==3.5.0
+bcrypt==4.2.1
+email-validator==2.3.0
+slowapi==0.1.9
+
+# File handling
+python-multipart==0.0.22
+PyPDF2==3.0.1
+reportlab==4.4.10
+
+# Data processing
+pandas==3.0.0
+openpyxl==3.1.5
+
+# Config
+python-dotenv==1.2.1
+
+# Search (Knowledge Base)
+meilisearch==0.40.0
+
+# Testing
+pytest==9.0.2
+httpx==0.28.1

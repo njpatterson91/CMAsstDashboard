@@ -1,95 +1,52 @@
-import { useState, useEffect } from 'react'
-import { useTheme } from '@mui/material/styles'
-import {
-  Box,
-  Container,
-  Typography,
-  Button,
-  Dialog,
-  DialogTitle,
-  DialogContent,
-  DialogActions,
-  TextField,
-  Table,
-  TableContainer,
-  TableHead,
-  TableBody,
-  TableRow,
-  TableCell,
-  Paper,
-  IconButton,
-  Alert,
-  CircularProgress,
-} from '@mui/material'
-import EditIcon from '@mui/icons-material/Edit'
-import DeleteIcon from '@mui/icons-material/Delete'
+import { useMemo } from 'react'
+import { Box, Container, Typography, Button, TextField } from '@mui/material'
 import AddIcon from '@mui/icons-material/Add'
 import { apiClient } from '../services/api'
-import { getErrorMessage } from '../utils/errorHandler'
+import type { Contractor } from '../types'
+import {
+  StatusAlerts,
+  LoadingSpinner,
+  EmptyState,
+  DataTable,
+  FormDialog,
+  ConfirmDialog,
+  PageToolbar,
+} from '../components/common'
+import type { ColumnDef } from '../components/common'
+import { useCrudResource } from '../hooks/useCrudResource'
 
-interface Contractor {
-  id: number
+interface ContractorForm {
   first_name: string
   last_name: string
-  company?: string
-  position?: string
-  phone?: string
-  email?: string
+  company: string
+  position: string
+  phone: string
+  email: string
 }
 
+const EMPTY_FORM: ContractorForm = { first_name: '', last_name: '', company: '', position: '', phone: '', email: '' }
+
 const ContractorManagement = () => {
-  const theme = useTheme()
-  const [contractors, setContractors] = useState<Contractor[]>([])
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState('')
-  const [dialogOpen, setDialogOpen] = useState(false)
-  const [formData, setFormData] = useState({
-    first_name: '',
-    last_name: '',
-    company: '',
-    position: '',
-    phone: '',
-    email: '',
+  const crud = useCrudResource<Contractor, ContractorForm>({
+    queryKey: ['contractors'],
+    listFn: () => apiClient.listContractors().then(r => r.data),
+    createFn: (d) => apiClient.createContractor(d).then(r => r.data),
+    updateFn: (id, d) => apiClient.updateContractor(id, d).then(r => r.data),
+    deleteFn: (id) => apiClient.deleteContractor(id),
+    entityLabel: 'contractor',
+    invalidateKeys: [['staff']],
   })
-  const [editingId, setEditingId] = useState<number | null>(null)
-  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
-  const [deleteConfirmId, setDeleteConfirmId] = useState<number | null>(null)
 
-  // Fetch contractors
-  const fetchContractors = async () => {
-    setLoading(true)
-    setError('')
-    try {
-      const response = await apiClient.listContractors()
-      setContractors(response.data)
-    } catch (error: any) {
-      setError(getErrorMessage(error, 'Failed to fetch contractors'))
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  useEffect(() => {
-    fetchContractors()
-  }, [])
-
-  // Handlers
-  const handleAddClick = () => {
-    setEditingId(null)
-    setFormData({
-      first_name: '',
-      last_name: '',
-      company: '',
-      position: '',
-      phone: '',
-      email: '',
-    })
-    setDialogOpen(true)
-  }
+  const columns = useMemo<ColumnDef<Contractor>[]>(() => [
+    { header: 'Name', render: (c) => `${c.first_name} ${c.last_name}` },
+    { header: 'Company', render: (c) => c.company || '-' },
+    { header: 'Position', render: (c) => c.position || '-' },
+    { header: 'Phone', render: (c) => c.phone || '-' },
+    { header: 'Email', render: (c) => c.email || '-' },
+  ], [])
 
   const handleEditClick = (contractor: Contractor) => {
-    setEditingId(contractor.id)
-    setFormData({
+    crud.openEdit(contractor.id, {
       first_name: contractor.first_name,
       last_name: contractor.last_name,
       company: contractor.company || '',
@@ -97,215 +54,70 @@ const ContractorManagement = () => {
       phone: contractor.phone || '',
       email: contractor.email || '',
     })
-    setDialogOpen(true)
-  }
-
-  const handleSave = async () => {
-    if (!formData.first_name || !formData.last_name) {
-      setError('First name and last name are required')
-      return
-    }
-    setLoading(true)
-    try {
-      if (editingId) {
-        await apiClient.updateContractor(editingId, formData)
-      } else {
-        await apiClient.createContractor(formData)
-      }
-      setDialogOpen(false)
-      fetchContractors()
-    } catch (error: any) {
-      setError(getErrorMessage(error, 'Failed to save contractor'))
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  const handleDelete = (id: number) => {
-    setDeleteConfirmId(id)
-    setDeleteConfirmOpen(true)
-  }
-
-  const handleConfirmDelete = async () => {
-    if (!deleteConfirmId) return
-    setLoading(true)
-    try {
-      await apiClient.deleteContractor(deleteConfirmId)
-      setDeleteConfirmOpen(false)
-      fetchContractors()
-    } catch (error: any) {
-      setError(getErrorMessage(error, 'Failed to delete contractor'))
-    } finally {
-      setLoading(false)
-    }
   }
 
   return (
     <Container maxWidth="lg" sx={{ py: 4 }}>
       <Box sx={{ mb: 4 }}>
-        <Typography variant="h4" sx={{ mb: 3 }}>
-          Contractor Management
-        </Typography>
+        <Typography variant="h4" sx={{ mb: 3 }}>Contractor Management</Typography>
 
-        {error && (
-          <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>
-            {error}
-          </Alert>
-        )}
+        <StatusAlerts error={crud.error} onClearError={() => crud.setError('')} />
 
-        <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 2 }}>
-          <Typography variant="h6">Contractors</Typography>
-          <Button
-            variant="contained"
-            color="primary"
-            startIcon={<AddIcon />}
-            onClick={handleAddClick}
-            disabled={loading}
-          >
-            Add Contractor
-          </Button>
-        </Box>
+        <PageToolbar
+          title="Contractors"
+          actions={
+            <Button variant="contained" startIcon={<AddIcon />} onClick={() => crud.openAdd(EMPTY_FORM)} disabled={crud.loading}>
+              Add Contractor
+            </Button>
+          }
+        />
 
-        {loading && !dialogOpen && <CircularProgress sx={{ display: 'block', mx: 'auto' }} />}
+        {crud.loading && crud.items.length === 0 && <LoadingSpinner />}
 
-        {!loading && contractors.length === 0 ? (
-          <Typography color="textSecondary" sx={{ py: 4, textAlign: 'center' }}>
-            No contractors yet. Click "Add Contractor" to create one.
-          </Typography>
+        {!crud.loading && crud.items.length === 0 ? (
+          <EmptyState message='No contractors yet. Click "Add Contractor" to create one.' />
         ) : (
-          <TableContainer component={Paper}>
-            <Table>
-              <TableHead>
-                <TableRow sx={{ backgroundColor: theme.palette.mode === 'dark' ? theme.palette.grey[800] : theme.palette.grey[100] }}>
-                  <TableCell sx={{ fontWeight: 'bold' }}>Name</TableCell>
-                  <TableCell sx={{ fontWeight: 'bold' }}>Company</TableCell>
-                  <TableCell sx={{ fontWeight: 'bold' }}>Position</TableCell>
-                  <TableCell sx={{ fontWeight: 'bold' }}>Phone</TableCell>
-                  <TableCell sx={{ fontWeight: 'bold' }}>Email</TableCell>
-                  <TableCell sx={{ fontWeight: 'bold', width: 100 }}>Actions</TableCell>
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {contractors.map((contractor) => (
-                  <TableRow key={contractor.id} hover>
-                    <TableCell>
-                      {contractor.first_name} {contractor.last_name}
-                    </TableCell>
-                    <TableCell>{contractor.company || '-'}</TableCell>
-                    <TableCell>{contractor.position || '-'}</TableCell>
-                    <TableCell>{contractor.phone || '-'}</TableCell>
-                    <TableCell>{contractor.email || '-'}</TableCell>
-                    <TableCell>
-                      <IconButton
-                        size="small"
-                        color="primary"
-                        onClick={() => handleEditClick(contractor)}
-                        disabled={loading}
-                      >
-                        <EditIcon fontSize="small" />
-                      </IconButton>
-                      <IconButton
-                        size="small"
-                        color="error"
-                        onClick={() => handleDelete(contractor.id)}
-                        disabled={loading}
-                      >
-                        <DeleteIcon fontSize="small" />
-                      </IconButton>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </TableContainer>
+          <DataTable
+            columns={columns}
+            data={crud.items}
+            onEdit={handleEditClick}
+            onDelete={(m) => crud.requestDelete(m.id)}
+            disabled={crud.loading}
+          />
         )}
       </Box>
 
-      {/* Add/Edit Dialog */}
-      <Dialog open={dialogOpen} onClose={() => setDialogOpen(false)} maxWidth="sm" fullWidth>
-        <DialogTitle>
-          {editingId ? 'Edit Contractor' : 'Add Contractor'}
-        </DialogTitle>
-        <DialogContent sx={{ pt: 2 }}>
-          <TextField
-            fullWidth
-            label="First Name"
-            value={formData.first_name}
-            onChange={(e) => setFormData({ ...formData, first_name: e.target.value })}
-            margin="normal"
-            required
-          />
-          <TextField
-            fullWidth
-            label="Last Name"
-            value={formData.last_name}
-            onChange={(e) => setFormData({ ...formData, last_name: e.target.value })}
-            margin="normal"
-            required
-          />
-          <TextField
-            fullWidth
-            label="Company"
-            value={formData.company}
-            onChange={(e) => setFormData({ ...formData, company: e.target.value })}
-            margin="normal"
-          />
-          <TextField
-            fullWidth
-            label="Position"
-            value={formData.position}
-            onChange={(e) => setFormData({ ...formData, position: e.target.value })}
-            margin="normal"
-            placeholder="e.g., Counselor, Instructor"
-          />
-          <TextField
-            fullWidth
-            label="Phone"
-            value={formData.phone}
-            onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-            margin="normal"
-          />
-          <TextField
-            fullWidth
-            label="Email"
-            type="email"
-            value={formData.email}
-            onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-            margin="normal"
-          />
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setDialogOpen(false)}>Cancel</Button>
-          <Button
-            onClick={handleSave}
-            variant="contained"
-            disabled={loading}
-          >
-            {loading ? <CircularProgress size={24} /> : 'Save'}
-          </Button>
-        </DialogActions>
-      </Dialog>
+      <FormDialog
+        open={crud.dialogOpen}
+        title={crud.editingId ? 'Edit Contractor' : 'Add Contractor'}
+        onClose={crud.closeDialog}
+        onSave={() => crud.save(() => {
+          if (!crud.formData.first_name || !crud.formData.last_name) return 'First name and last name are required'
+          return null
+        })}
+        loading={crud.loading}
+      >
+        <TextField fullWidth label="First Name" value={crud.formData.first_name}
+          onChange={(e) => crud.setFormData((f) => ({ ...f, first_name: e.target.value }))} margin="normal" required />
+        <TextField fullWidth label="Last Name" value={crud.formData.last_name}
+          onChange={(e) => crud.setFormData((f) => ({ ...f, last_name: e.target.value }))} margin="normal" required />
+        <TextField fullWidth label="Company" value={crud.formData.company}
+          onChange={(e) => crud.setFormData((f) => ({ ...f, company: e.target.value }))} margin="normal" />
+        <TextField fullWidth label="Position" value={crud.formData.position}
+          onChange={(e) => crud.setFormData((f) => ({ ...f, position: e.target.value }))} margin="normal" placeholder="e.g., Counselor, Instructor" />
+        <TextField fullWidth label="Phone" value={crud.formData.phone}
+          onChange={(e) => crud.setFormData((f) => ({ ...f, phone: e.target.value }))} margin="normal" />
+        <TextField fullWidth label="Email" type="email" value={crud.formData.email}
+          onChange={(e) => crud.setFormData((f) => ({ ...f, email: e.target.value }))} margin="normal" />
+      </FormDialog>
 
-      {/* Delete Confirmation Dialog */}
-      <Dialog open={deleteConfirmOpen} onClose={() => setDeleteConfirmOpen(false)}>
-        <DialogTitle>Confirm Delete</DialogTitle>
-        <DialogContent>
-          <Typography>
-            Are you sure you want to delete this contractor?
-          </Typography>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setDeleteConfirmOpen(false)}>Cancel</Button>
-          <Button
-            onClick={handleConfirmDelete}
-            color="error"
-            variant="contained"
-            disabled={loading}
-          >
-            Delete
-          </Button>
-        </DialogActions>
-      </Dialog>
+      <ConfirmDialog
+        open={crud.deleteConfirmOpen}
+        title="Confirm Delete"
+        message="Are you sure you want to delete this contractor?"
+        onConfirm={crud.confirmDelete}
+        onCancel={crud.cancelDelete}
+      />
     </Container>
   )
 }

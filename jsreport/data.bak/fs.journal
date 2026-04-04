@@ -1,0 +1,4 @@
+{"operation":"insert","timestamp":{"$$date":1772811753289},"version":1,"doc":{"key":"pdf-utils-footer-style-problem-checked","value":"true","creationDate":{"$$date":1772811753288},"modificationDate":{"$$date":1772811753288},"shortid":"PIqJ_j8","_id":"iJVO51FdZ9rgoc5R","$entitySet":"settings"}}
+{"operation":"reload","timestamp":{"$$date":1772811753292},"version":2,"doc":{}}
+{"operation":"insert","timestamp":{"$$date":1772811753293},"version":3,"doc":{"key":"core-migrated-versionControl-props","value":"true","creationDate":{"$$date":1772811753293},"modificationDate":{"$$date":1772811753293},"shortid":"S4SWgs7","_id":"CGZTWqXKovj6J0SS","$entitySet":"settings"}}
+{"operation":"insert","timestamp":{"$$date":1772811753295},"version":4,"doc":{"key":"chrome-network-idle-migrated","value":"true","creationDate":{"$$date":1772811753295},"modificationDate":{"$$date":1772811753295},"shortid":"uY44Orq","_id":"1GK0yqNHCBRUXfZq","$entitySet":"settings"}}

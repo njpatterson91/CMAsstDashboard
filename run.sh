@@ -167,10 +167,12 @@ print_status "======================================"
 echo
 
 # Start Backend
-print_status "Starting FastAPI Backend..."
+print_status "Creating data backup before starting backend..."
 cd "$BACKEND_DIR"
+./backup_data.sh
+print_status "Starting FastAPI Backend..."
 source venv/bin/activate
-python -m uvicorn app.main:app --reload --port 8000 &
+python -m uvicorn app.main:app --reload --host 0.0.0.0 --port 8000 &
 BACKEND_PID=$!
 echo $BACKEND_PID >> "$PID_FILE"
 print_success "Backend started (PID: $BACKEND_PID) - http://localhost:8000"
@@ -190,9 +192,14 @@ print_status "======================================"
 print_success "All services are running!"
 print_status "======================================"
 echo
-print_status "Backend:  http://localhost:8000"
-print_status "Frontend: http://localhost:5173"
-print_status "API Docs: http://localhost:8000/docs"
+# Get local IP for network access info
+LOCAL_IP=$(ipconfig getifaddr en0 2>/dev/null || hostname -I 2>/dev/null | awk '{print $1}' || echo "<your-ip>")
+print_status "Backend:     http://localhost:8000"
+print_status "Frontend:    http://localhost:3000"
+print_status "API Docs:    http://localhost:8000/docs"
+echo
+print_status "Network:     http://$LOCAL_IP:3000"
+print_status "Network API: http://$LOCAL_IP:8000"
 echo
 print_status "Press Ctrl+C to stop all services"
 echo

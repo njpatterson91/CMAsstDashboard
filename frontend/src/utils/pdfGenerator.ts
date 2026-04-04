@@ -23,9 +23,12 @@ export const generateDormAssignmentsPDF = async (
     const pdfFonts = await import('pdfmake/build/vfs_fonts')
 
     // Register fonts - handle both module export patterns
+    // @ts-ignore
     if (pdfFonts.pdfMake?.vfs) {
+      // @ts-ignore
       pdfMake.vfs = pdfFonts.pdfMake.vfs
     } else if (pdfFonts.default?.pdfMake?.vfs) {
+      // @ts-ignore
       pdfMake.vfs = pdfFonts.default.pdfMake.vfs
     }
 

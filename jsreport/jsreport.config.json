@@ -1,0 +1,23 @@
+{
+  "httpPort": 5488,
+  "store": {
+    "provider": "fs"
+  },
+  "extensions": {
+    "authentication": {
+      "enabled": false
+    },
+    "authorization": {
+      "enabled": false
+    },
+    "chrome-pdf": {
+      "launchOptions": {
+        "args": ["--no-sandbox", "--disable-setuid-sandbox"]
+      }
+    }
+  },
+  "trustUserCode": true,
+  "templatingEngines": {
+    "strategy": "in-process"
+  }
+}

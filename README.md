@@ -1,6 +1,6 @@
 # CM Assistant Dashboard
 
-A comprehensive Streamlit-based dashboard for case managers to track and manage various operations including youth records, staff assignments, incidents, visitation, and more.
+A comprehensive case management system for tracking and managing youth records, staff assignments, incidents, visitation, and more. Built with FastAPI backend and React TypeScript frontend.
 
 ## Features
 
@@ -12,96 +12,188 @@ The dashboard includes modules for:
 - **👨‍👩‍👧 Visitation Log** - Track youth visits and visitor information
 - **🛏️ Dorm & Room Assignment** - Daily management of room assignments
 - **⚠️ Significant Incident Reports (SIRs)** - Manage significant incidents
-- **🔍 Youth Audit Tool** - Per-youth audit and compliance tracking
+- **📊 Phase Timeline** - Track youth progress through weekly Phase Sheet data with visualizations
 
 ## Project Structure
 
 ```
 CMAsstDashboard/
-├── app.py                 # Main Streamlit application
-├── requirements.txt       # Python dependencies
-├── .gitignore            # Git ignore file
-├── README.md             # This file
-├── pages/                # Streamlit multi-page app directory
-│   ├── 1_Youth_Tracking.py
-│   ├── 2_Staff_Management.py
-│   ├── 3_Writeups.py
-│   ├── 4_Visitation_Log.py
-│   ├── 5_Dorm_Room_Assignment.py
-│   ├── 6_SIRs.py
-│   └── 7_Youth_Audit_Tool.py
-├── utils/                # Utility modules
-│   ├── __init__.py
-│   └── database.py       # Database utilities and initialization
-└── data/                 # Data storage directory
-    └── dashboard.db      # SQLite database (created at runtime)
+├── backend/              # FastAPI backend
+│   ├── app/             # Application code
+│   │   ├── models/      # SQLAlchemy models
+│   │   ├── routes/      # API endpoints
+│   │   ├── schemas/     # Pydantic schemas
+│   │   ├── services/    # Business logic
+│   │   └── utils/       # Utility functions (PDF generation, etc.)
+│   ├── alembic/         # Database migrations
+│   ├── requirements.txt # Python dependencies
+│   └── dev.sh          # Development server script
+├── frontend/            # React TypeScript frontend
+│   ├── src/
+│   │   ├── components/  # React components
+│   │   ├── pages/       # Page components
+│   │   ├── services/    # API services
+│   │   └── types/       # TypeScript types
+│   └── package.json
+├── data/                # Data storage
+│   ├── photos/
+│   ├── temp_pdfs/
+│   └── writeup_pdfs/
+├── readme/              # Documentation
+└── README.md            # This file
 ```
 
 ## Installation
 
-1. Clone or download this repository
-2. Navigate to the project directory:
-   ```bash
-   cd CMAsstDashboard
-   ```
-3. Create a virtual environment (optional but recommended):
-   ```bash
-   python -m venv venv
-   source venv/bin/activate  # On Windows: venv\Scripts\activate
-   ```
-4. Install dependencies:
-   ```bash
-   pip install -r requirements.txt
-   ```
+### Quick Start
+
+The easiest way to run the full application:
+
+```bash
+./run.sh
+```
+
+This script will:
+1. Start the FastAPI backend on port 8000
+2. Start the React frontend on port 5173
+
+### Manual Setup
+
+**Backend:**
+```bash
+cd backend
+python3 -m venv venv
+source venv/bin/activate  # On Windows: venv\Scripts\activate
+pip install -r requirements.txt
+./dev.sh  # or: uvicorn app.main:app --reload --port 8000
+```
+
+**Frontend:**
+```bash
+cd frontend
+npm install
+npm run dev
+```
 
 ## Running the Application
 
-Start the Streamlit app:
-
+### Full Stack
 ```bash
-streamlit run app.py
+./run.sh
+```
+- Backend API: http://localhost:8000
+- API Docs: http://localhost:8000/docs
+- Frontend: http://localhost:5173
+
+### Individual Components
+
+**Backend only:**
+```bash
+cd backend && ./dev.sh
 ```
 
-The dashboard will open in your browser at `http://localhost:8501`
+**Frontend only:**
+```bash
+cd frontend && npm run dev
+```
 
 ## Development Status
 
-All modules are currently in development phase (🔄). The scaffolding is in place, and features will be implemented based on requirements.
+The application is actively being developed with the following status:
+- ✅ Backend API (FastAPI) - Operational
+- ✅ Database (PostgreSQL/SQLite) - Configured with Alembic migrations
+- ✅ Frontend (React + TypeScript) - Operational
+- ✅ Phase Timeline - Integrated into main app with file upload and visualization
+- 🔄 Additional features in development
 
 ## Database
 
-The application uses SQLite for data storage. The database is automatically initialized on first run with the following tables:
-- `youth` - Youth records
-- `staff` - Staff information
-- `writeups` - Behavior incident writeups
-- `visitation` - Visit logs
+The application uses SQLAlchemy ORM with Alembic for migrations. Database tables include:
+- `youth` - Youth records and information
+- `staff` - Staff information and assignments
+- `writeups` - Behavior incident documentation
+- `visitation` - Visit logs and visitor information
 - `room_assignment` - Dorm and room assignments
 - `sirs` - Significant incident reports
+- `notes` - General notes and documentation
+
+**Database Migrations:**
+```bash
+cd backend
+./migrate.sh "Description of changes"
+```
+
+## Phase Timeline
+
+Integrated feature for tracking youth progress through weekly Phase Sheets.
+
+**Features:**
+- Upload multiple weekly Excel files
+- Parse Staff Secure and Hardware Secure tabs
+- Visualize weekly points and running totals with interactive charts
+- Filter by individual youth and security type
+- Export timeline data to Excel
+
+**How to Use:**
+1. Navigate to "Phase Timeline" in the app sidebar
+2. Upload one or more Phase Sheet `.xlsx` files
+3. Select a youth from the dropdown
+4. View charts and timeline data
+5. Export processed data as needed
+
+**Excel File Requirements:**
+- Must contain "Staff Secure" or "Hardware Secure" sheets
+- Cell B1 should have date range: `MM/DD/YY - MM/DD/YY`
+- Row 2 contains column headers
+- Data starts in row 3
 
 ## Requirements
 
+**Backend:**
 - Python 3.8+
-- Streamlit 1.28.1
-- Pandas 2.1.3
-- NumPy 1.26.2
+- FastAPI 0.104+
+- SQLAlchemy 2.0+
+- pandas 2.0+ (for Phase Timeline)
+- openpyxl 3.1+ (for Excel parsing)
+- See `backend/requirements.txt` for full list
 
-See `requirements.txt` for full list of dependencies.
+**Frontend:**
+- Node.js 16+
+- React 18+
+- TypeScript 5+
+- Chart.js 4+ (for Phase Timeline visualizations)
+- See `frontend/package.json` for full list
+
+## Documentation
+
+Comprehensive documentation is available in the `readme/` directory:
+- [Backend Status](readme/BACKEND_STATUS.md)
+- [Migration Guide](readme/backend/MIGRATION_QUICKSTART.md)
+- [Project Status](readme/project-docs/PROJECT_STATUS.md)
+- [Setup Guide](readme/project-docs/SETUP.md)
+
+## API Documentation
+
+Interactive API documentation is available when running the backend:
+- Swagger UI: http://localhost:8000/docs
+- ReDoc: http://localhost:8000/redoc
 
 ## Notes
 
-- This is a scaffolded version ready for feature development
-- Each page is independent and can be developed in parallel
-- Database schema is pre-configured based on planned features
+- Backend uses JWT authentication for secure API access
+- PDF generation available for writeups, visitation reports, and dorm assignments
+- Phase Timeline fully integrated into the main application
+- Database migrations managed through Alembic
 
 ## Future Enhancements
 
-- User authentication and authorization
-- Data export/import functionality
+- Persistent storage of Phase Timeline data in database
 - Advanced reporting and analytics
-- Integration with external systems
-- Mobile-responsive UI improvements
+- Real-time notifications and alerts
+- Mobile app development
+- Enhanced PDF customization options
 
 ---
 
-**Version:** 0.1.0  
-**Last Updated:** 2026-02-14
+**Version:** 1.0.0  
+**Last Updated:** 2026-02-17

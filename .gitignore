@@ -53,16 +53,20 @@ env/
 *.db
 *.sqlite3
 
-# Data files
-data/*.csv
-data/*.json
+# Data directory (DB, PDFs, photos, etc.)
+data/
+data_backups/
 
 # Logs
 *.log
+logs/
 
 # Temporary files
 *.tmp
 temp/
+
+# PID files
+.run_pids
 
 # Node.js
 node_modules/
@@ -75,6 +79,6 @@ yarn-error.log*
 dist/
 .vite/
 
-# PDF outputs
-data/temp_pdfs/
-data/writeup_pdfs/
+# JsReport
+jsreport/node_modules/
+jsreport/logs/

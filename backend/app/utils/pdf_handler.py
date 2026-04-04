@@ -6,7 +6,10 @@ from pathlib import Path
 from PyPDF2 import PdfReader, PdfWriter
 from typing import Tuple
 from datetime import datetime
+import logging
 import tempfile
+
+logger = logging.getLogger(__name__)
 
 
 class PDFHandler:
@@ -15,7 +18,7 @@ class PDFHandler:
     @staticmethod
     def validate_pdf(pdf_path: str) -> Tuple[bool, str, int]:
         """
-        Validate a PDF file.
+        Validate a PDF file for the split-upload flow (requires at least 2 pages).
         
         Returns:
             Tuple[bool, str, int]: (is_valid, error_message, page_count)
@@ -27,6 +30,26 @@ class PDFHandler:
             # Check if PDF is valid and has at least 2 pages
             if page_count < 2:
                 return False, f"PDF must have at least 2 pages. This PDF has {page_count} page(s).", page_count
+            
+            return True, "", page_count
+        except Exception as e:
+            return False, f"Failed to read PDF: {str(e)}", 0
+
+    @staticmethod
+    def validate_pdf_basic(pdf_path: str) -> Tuple[bool, str, int]:
+        """
+        Validate a PDF file with minimal requirements (at least 1 page).
+        Used for completed/dboarded PDF uploads.
+        
+        Returns:
+            Tuple[bool, str, int]: (is_valid, error_message, page_count)
+        """
+        try:
+            pdf_reader = PdfReader(pdf_path)
+            page_count = len(pdf_reader.pages)
+            
+            if page_count < 1:
+                return False, "PDF has no pages.", page_count
             
             return True, "", page_count
         except Exception as e:
@@ -49,13 +72,13 @@ class PDFHandler:
             pdf_reader = PdfReader(pdf_path)
             total_pages = len(pdf_reader.pages)
             
-            print(f"[PDF Split] Input: {pdf_path}")
-            print(f"[PDF Split] Total pages: {total_pages}")
+            logger.info(f"PDF split input: {pdf_path}")
+            logger.info(f"PDF split total pages: {total_pages}")
             
             # Calculate number of chunks needed (2 pages per chunk)
             num_chunks = (total_pages + 1) // 2  # Ceiling division
             
-            print(f"[PDF Split] Will create {num_chunks} chunks")
+            logger.info(f"PDF split will create {num_chunks} chunks")
             
             # Get base filename without extension for naming chunks
             output_path_obj = Path(output_base_path)
@@ -63,8 +86,8 @@ class PDFHandler:
             parent_dir = output_path_obj.parent
             suffix = output_path_obj.suffix  # e.g., ".pdf"
             
-            print(f"[PDF Split] Output dir: {parent_dir}")
-            print(f"[PDF Split] Base name: {base_name}")
+            logger.debug(f"PDF split output dir: {parent_dir}")
+            logger.debug(f"PDF split base name: {base_name}")
             
             created_files = []
             
@@ -74,7 +97,7 @@ class PDFHandler:
                 start_page = chunk_num * 2
                 end_page = min(start_page + 2, total_pages)
                 
-                print(f"[PDF Split] Chunk {chunk_num + 1}: pages {start_page + 1}-{end_page}")
+                logger.debug(f"PDF split chunk {chunk_num + 1}: pages {start_page + 1}-{end_page}")
                 
                 # Add pages to this chunk
                 for page_idx in range(start_page, end_page):
@@ -84,19 +107,19 @@ class PDFHandler:
                 chunk_filename = f"{base_name}_chunk_{chunk_num + 1}{suffix}"
                 chunk_path = parent_dir / chunk_filename
                 
-                print(f"[PDF Split] Creating: {chunk_path}")
+                logger.debug(f"PDF split creating: {chunk_path}")
                 
                 # Write chunk to file
                 with open(chunk_path, "wb") as output_file:
                     pdf_writer.write(output_file)
                 
                 created_files.append(chunk_filename)
-                print(f"[PDF Split] ✓ Created: {chunk_filename}")
+                logger.debug(f"PDF split created: {chunk_filename}")
             
-            print(f"[PDF Split] Completed! Created {len(created_files)} files: {created_files}")
+            logger.info(f"PDF split completed! Created {len(created_files)} files: {created_files}")
             return True, "", created_files
         except Exception as e:
-            print(f"[PDF Split] ERROR: {str(e)}")
+            logger.error(f"PDF split error: {str(e)}")
             return False, f"Failed to split PDF: {str(e)}", []
     
     @staticmethod
@@ -105,19 +128,24 @@ class PDFHandler:
         youth_first_name: str,
         incident_date: str,  # Format: "YYYY-MM-DD" or datetime object
         incident_time: str,  # Format: "HH:MM" (24-hour military time)
+        target_dir: str = None,
     ) -> str:
         """
         Generate a PDF filename following the format:
         Youth_LastName_FirstName_MMDDYYYY_HHMM.pdf
+        
+        If target_dir is provided and a file with the same name already exists,
+        a numeric suffix is appended (e.g. _2, _3) to avoid collisions.
         
         Args:
             youth_last_name: Youth's last name
             youth_first_name: Youth's first name
             incident_date: Date in "YYYY-MM-DD" format or datetime object
             incident_time: Time in "HH:MM" format (24-hour)
+            target_dir: Optional directory to check for existing files
             
         Returns:
-            str: Generated filename
+            str: Generated filename (unique within target_dir if provided)
         """
         try:
             # Parse date if it's a string
@@ -135,8 +163,18 @@ class PDFHandler:
             else:
                 time_cleaned = incident_time
             
-            # Build filename: Youth_LastName_FirstName_MMDDYYYY_HHMM.pdf
-            filename = f"Youth_{youth_last_name}_{youth_first_name}_{date_str}_{time_cleaned}.pdf"
+            # Build base filename: Youth_LastName_FirstName_MMDDYYYY_HHMM.pdf
+            base = f"Youth_{youth_last_name}_{youth_first_name}_{date_str}_{time_cleaned}"
+            filename = f"{base}.pdf"
+            
+            # If a target directory was given, deduplicate against existing files
+            if target_dir:
+                target = Path(target_dir)
+                counter = 2
+                while (target / filename).exists():
+                    filename = f"{base}_{counter}.pdf"
+                    counter += 1
+            
             return filename
         except Exception as e:
             raise ValueError(f"Failed to generate PDF filename: {str(e)}")

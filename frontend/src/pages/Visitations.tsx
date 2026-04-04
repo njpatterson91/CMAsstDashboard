@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState } from 'react'
 import {
   Box,
   Typography,
@@ -32,66 +32,45 @@ import {
   Delete as DeleteIcon,
   Event as EventIcon,
   Edit as EditIcon,
+  PictureAsPdf as PdfIcon,
 } from '@mui/icons-material'
+import { useQueryClient } from '@tanstack/react-query'
 import { apiClient } from '../services/api'
-
-interface Youth {
-  id: number
-  first_name: string
-  last_name: string
-}
-
-interface ApprovedVisitor {
-  id: number
-  youth_id: number
-  first_name: string
-  last_name: string
-  relation_to_youth: string
-  phone?: string
-  is_active: boolean
-}
-
-interface Visitation {
-  id: number
-  youth_id: number
-  approved_visitor_id?: number
-  visitor_name?: string
-  visit_date: string
-  duration_minutes?: number
-  notes?: string
-  date_created: string
-}
-
-interface ScheduledVisitor {
-  approved_visitor_id?: number
-  visitor_name: string
-  relation?: string
-  tempId?: string
-}
+import { getYouthName } from '../utils/nameHelpers'
+import { downloadBlob } from '../utils/downloadBlob'
+import { useYouth } from '../hooks/queries/useYouth'
+import { useVisitations as useVisitationQuery } from '../hooks/queries/useVisitations'
+import { useApprovedVisitors as useApprovedVisitorQuery } from '../hooks/queries/useVisitations'
+import type { Youth, ApprovedVisitor, ScheduledVisitor } from '../types'
+import { TableSkeleton } from '../components/common'
+import { getErrorMessage } from '../utils/errorHandler'
+import { useConfirmDialog } from '../hooks/useConfirmDialog'
 
 const Visitations: React.FC = () => {
+  const { confirm, ConfirmDialogComponent } = useConfirmDialog()
   const theme = useTheme()
+  const queryClient = useQueryClient()
 
-  // Data
-  const [youths, setYouths] = useState<Youth[]>([])
+  // React Query hooks
+  const { data: youths = [] } = useYouth()
+  const { data: existingVisitations = [] } = useVisitationQuery()
+
+  // UI State
   const [approvedVisitors, setApprovedVisitors] = useState<ApprovedVisitor[]>([])
-  const [existingVisitations, setExistingVisitations] = useState<Visitation[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [success, setSuccess] = useState<string | null>(null)
-
-  // UI State
   const [openDialog, setOpenDialog] = useState(false)
   const [selectedYouth, setSelectedYouth] = useState<Youth | null>(null)
   const [saturdayVisitors, setSaturdayVisitors] = useState<ScheduledVisitor[]>([])
   const [sundayVisitors, setSundayVisitors] = useState<ScheduledVisitor[]>([])
+
 
   // Calculate upcoming weekend dates
   const getUpcomingWeekend = () => {
     const today = new Date()
     const dayOfWeek = today.getDay()
     
-    // Calculate days until next Saturday (6) and Sunday (0)
     let daysUntilSaturday = 6 - dayOfWeek
     if (daysUntilSaturday <= 0) daysUntilSaturday += 7
     
@@ -112,36 +91,11 @@ const Visitations: React.FC = () => {
 
   const { saturday, sunday } = getUpcomingWeekend()
 
-  useEffect(() => {
-    loadYouth()
-    loadExistingVisitations()
-  }, [])
-
-  const loadYouth = async () => {
-    try {
-      const response = await apiClient.get('/youth/')
-      setYouths(response.data)
-    } catch (err: any) {
-      console.error('Error loading youth:', err)
-    }
-  }
-
-  const loadExistingVisitations = async () => {
-    try {
-      const response = await apiClient.get('/visitations/')
-      setExistingVisitations(response.data)
-    } catch (err: any) {
-      console.error('Error loading visitations:', err)
-    }
-  }
-
   const loadApprovedVisitors = async (youthId: number) => {
     try {
-      const response = await apiClient.get('/approved-visitors/', { 
-        params: { youth_id: youthId, is_active: true } 
-      })
+      const response = await apiClient.listApprovedVisitors({ youth_id: youthId, is_active: true })
       setApprovedVisitors(response.data)
-    } catch (err: any) {
+    } catch (err: unknown) {
       setError('Failed to load approved visitors')
     }
   }
@@ -265,11 +219,11 @@ const Visitations: React.FC = () => {
       }
 
       setSuccess('Visitation schedule saved successfully')
-      await loadExistingVisitations()
+      queryClient.invalidateQueries({ queryKey: ['visitations'] })
       handleCloseDialog()
       setTimeout(() => setSuccess(null), 3000)
-    } catch (err: any) {
-      const errorMsg = err.response?.data?.detail || 'Failed to save visitation schedule'
+    } catch (err: unknown) {
+      const errorMsg = getErrorMessage(err, 'Failed to save visitation schedule')
       setError(errorMsg)
     } finally {
       setLoading(false)
@@ -277,16 +231,18 @@ const Visitations: React.FC = () => {
   }
 
   const handleDeleteVisitation = async (visitationId: number, skipConfirm: boolean = false) => {
-    if (!skipConfirm && !confirm('Are you sure you want to delete this visitation?')) return
+    if (!skipConfirm) {
+      const ok = await confirm({ title: 'Delete Visitation', message: 'Are you sure you want to delete this visitation?' })
+      if (!ok) return
+    }
 
     try {
       await apiClient.delete(`/visitations/${visitationId}`)
       setSuccess('Visitation deleted successfully')
-      await loadExistingVisitations()
+      queryClient.invalidateQueries({ queryKey: ['visitations'] })
       setTimeout(() => setSuccess(null), 3000)
-    } catch (err: any) {
-      const errorMsg = err.response?.data?.detail || 'Failed to delete visitation'
-      setError(errorMsg)
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, 'Failed to delete visitation'))
     }
   }
 
@@ -328,9 +284,24 @@ const Visitations: React.FC = () => {
     setOpenDialog(true)
   }
 
-  const getYouthName = (youthId: number) => {
-    const youth = youths.find(y => y.id === youthId)
-    return youth ? `${youth.first_name} ${youth.last_name}` : 'Unknown'
+  const handleDownloadPDF = async () => {
+    try {
+      // Use the upcoming weekend dates for the report
+      const response = await apiClient.get('/visitations/export/pdf', {
+        params: {
+          start_date: saturday,
+          end_date: new Date(new Date(sunday).getTime() + 24 * 60 * 60 * 1000).toISOString().split('T')[0]
+        },
+        responseType: 'blob'
+      })
+      
+      downloadBlob(response.data as BlobPart, `visitation_report_${saturday}.pdf`)
+      
+      setSuccess('PDF report downloaded successfully')
+    } catch (err: unknown) {
+      console.error('PDF download error:', err)
+      setError('Error downloading PDF report')
+    }
   }
 
   const formatDate = (dateStr: string) => {
@@ -350,11 +321,7 @@ const Visitations: React.FC = () => {
   }
 
   if (loading && existingVisitations.length === 0) {
-    return (
-      <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
-        <CircularProgress />
-      </Box>
-    )
+    return <TableSkeleton rows={6} columns={5} />
   }
 
   return (
@@ -363,14 +330,24 @@ const Visitations: React.FC = () => {
         <Typography variant="h4" component="h1" sx={{ fontWeight: 600 }}>
           Visitation Scheduling
         </Typography>
-        <Button
-          variant="contained"
-          color="primary"
-          startIcon={<AddIcon />}
-          onClick={handleOpenDialog}
-        >
-          Schedule Visitation
-        </Button>
+        <Box sx={{ display: 'flex', gap: 2 }}>
+          <Button
+            variant="outlined"
+            color="primary"
+            startIcon={<PdfIcon />}
+            onClick={handleDownloadPDF}
+          >
+            Download PDF Report
+          </Button>
+          <Button
+            variant="contained"
+            color="primary"
+            startIcon={<AddIcon />}
+            onClick={handleOpenDialog}
+          >
+            Schedule Visitation
+          </Button>
+        </Box>
       </Box>
 
       {error && (
@@ -440,13 +417,14 @@ const Visitations: React.FC = () => {
                   <Paper sx={{ p: 2, position: 'relative' }}>
                     <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1 }}>
                       <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
-                        {getYouthName(item.youth_id)}
+                        {getYouthName(youths, item.youth_id)}
                       </Typography>
                       <IconButton 
                         size="small" 
                         color="primary"
                         onClick={() => handleEditYouthVisitations(item.youth_id)}
                         title="Edit visitations"
+                        aria-label="Edit visitations"
                       >
                         <EditIcon fontSize="small" />
                       </IconButton>
@@ -498,7 +476,7 @@ const Visitations: React.FC = () => {
       <Dialog open={openDialog} onClose={handleCloseDialog} maxWidth="md" fullWidth>
         <DialogTitle sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           Schedule Weekend Visitation
-          <IconButton onClick={handleCloseDialog} size="small">
+          <IconButton onClick={handleCloseDialog} size="small" aria-label="Close dialog">
             <CloseIcon />
           </IconButton>
         </DialogTitle>
@@ -548,8 +526,7 @@ const Visitations: React.FC = () => {
                         <Select
                           displayEmpty
                           onChange={(e) => {
-                            handleAddVisitor('saturday', e.target.value as number)
-                            e.target.value = '' as any
+                            handleAddVisitor('saturday', Number(e.target.value))
                           }}
                           value=""
                         >
@@ -580,6 +557,7 @@ const Visitations: React.FC = () => {
                                 edge="end"
                                 size="small"
                                 onClick={() => handleRemoveVisitor('saturday', visitor.tempId!)}
+                                aria-label="Remove visitor"
                               >
                                 <DeleteIcon fontSize="small" />
                               </IconButton>
@@ -610,8 +588,7 @@ const Visitations: React.FC = () => {
                         <Select
                           displayEmpty
                           onChange={(e) => {
-                            handleAddVisitor('sunday', e.target.value as number)
-                            e.target.value = '' as any
+                            handleAddVisitor('sunday', Number(e.target.value))
                           }}
                           value=""
                         >
@@ -642,6 +619,7 @@ const Visitations: React.FC = () => {
                                 edge="end"
                                 size="small"
                                 onClick={() => handleRemoveVisitor('sunday', visitor.tempId!)}
+                                aria-label="Remove visitor"
                               >
                                 <DeleteIcon fontSize="small" />
                               </IconButton>
@@ -680,6 +658,7 @@ const Visitations: React.FC = () => {
           </Button>
         </DialogActions>
       </Dialog>
+      {ConfirmDialogComponent}
     </Box>
   )
 }

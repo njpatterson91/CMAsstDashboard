@@ -13,18 +13,32 @@ import {
 import { AuthContext } from '../context/AuthContext'
 
 const LoginPage: React.FC = () => {
-  const [email, setEmail] = React.useState('admin@example.com')
-  const [password, setPassword] = React.useState('password')
+  const [email, setEmail] = React.useState('')
+  const [password, setPassword] = React.useState('')
   const [error, setError] = React.useState('')
+  const [info, setInfo] = React.useState('')
   const [loading, setLoading] = React.useState(false)
   const authContext = useContext(AuthContext)
   const navigate = useNavigate()
 
-  // Auto-fill form on mount
+  // Redirect if already authenticated
+  useEffect(() => {
+    if (authContext?.isAuthenticated && !authContext?.isLoading) {
+      navigate('/', { replace: true })
+    }
+  }, [authContext?.isAuthenticated, authContext?.isLoading, navigate])
+
+  // Auto-fill form on mount and check for session expiry
   useEffect(() => {
     // Only restore email for convenience - password must be re-entered for security
     const savedEmail = localStorage.getItem('lastEmail')
     if (savedEmail) setEmail(savedEmail)
+
+    // Show session expired message if redirected from 401
+    if (sessionStorage.getItem('session_expired')) {
+      setInfo('Your session has expired. Please log in again.')
+      sessionStorage.removeItem('session_expired')
+    }
   }, [])
 
   // Note: Auto-login removed for security - password must be re-entered each session
@@ -86,6 +100,12 @@ const LoginPage: React.FC = () => {
             </Alert>
           )}
 
+          {info && !error && (
+            <Alert severity="info" sx={{ mb: 3 }}>
+              {info}
+            </Alert>
+          )}
+
           <form onSubmit={handleSubmit}>
             <TextField
               fullWidth
@@ -97,6 +117,7 @@ const LoginPage: React.FC = () => {
               disabled={loading}
               margin="normal"
               variant="outlined"
+              inputProps={{ 'aria-required': true }}
             />
 
             <TextField
@@ -109,6 +130,7 @@ const LoginPage: React.FC = () => {
               disabled={loading}
               margin="normal"
               variant="outlined"
+              inputProps={{ 'aria-required': true }}
             />
 
             <Button
@@ -122,14 +144,6 @@ const LoginPage: React.FC = () => {
               {loading ? <CircularProgress size={24} /> : 'Login'}
             </Button>
           </form>
-
-          <Typography
-            variant="caption"
-            display="block"
-            sx={{ mt: 3, textAlign: 'center', color: 'textSecondary' }}
-          >
-            Demo Mode: Use any email and password to login
-          </Typography>
         </Card>
       </Box>
     </Container>

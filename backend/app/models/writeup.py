@@ -1,10 +1,11 @@
 """
 Writeup-related models: OffenseCategory, ResidentResponse, DisciplinaryBoardOutcome, Writeup
 """
-from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Enum, Text, Boolean
+from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Enum, Text, Boolean, func
 from sqlalchemy.orm import relationship
 from datetime import datetime
 from app.database import Base
+from app.models.mixins import SoftDeleteMixin
 from app.models.enums import OffenseCategoryType, ResidentResponseType, DisciplinaryBoardOutcomeType
 
 
@@ -18,8 +19,8 @@ class OffenseCategory(Base):
     description = Column(Text, nullable=True)
     order = Column(Integer, nullable=False)  # For ordering in UI
     is_active = Column(Boolean, default=True)
-    date_created = Column(DateTime, default=datetime.utcnow)
-    date_modified = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    date_created = Column(DateTime, default=func.now())
+    date_modified = Column(DateTime, default=func.now(), onupdate=func.now())
     
     # Relationships
     writeups = relationship("Writeup", back_populates="offense_category")
@@ -31,7 +32,7 @@ class ResidentResponse(Base):
     id = Column(Integer, primary_key=True, index=True)
     response_type = Column(Enum(ResidentResponseType), nullable=False, unique=True)
     description = Column(Text, nullable=True)
-    date_created = Column(DateTime, default=datetime.utcnow)
+    date_created = Column(DateTime, default=func.now())
     
     # Relationships
     writeups = relationship("Writeup", back_populates="resident_response")
@@ -43,24 +44,24 @@ class DisciplinaryBoardOutcome(Base):
     id = Column(Integer, primary_key=True, index=True)
     outcome_type = Column(Enum(DisciplinaryBoardOutcomeType), nullable=False, unique=True)
     description = Column(Text, nullable=True)
-    date_created = Column(DateTime, default=datetime.utcnow)
+    date_created = Column(DateTime, default=func.now())
     
     # Relationships
     writeups = relationship("Writeup", back_populates="board_outcome")
 
 
-class Writeup(Base):
+class Writeup(SoftDeleteMixin, Base):
     __tablename__ = "writeups"
     
     id = Column(Integer, primary_key=True, index=True)
-    youth_id = Column(Integer, ForeignKey("youth.id", ondelete="CASCADE"), nullable=True)
-    issuing_staff_id = Column(Integer, ForeignKey("staff.id", ondelete="SET NULL"), nullable=True)
-    offense_category_id = Column(Integer, ForeignKey("offense_categories.id", ondelete="RESTRICT"), nullable=True)
+    youth_id = Column(Integer, ForeignKey("youth.id", ondelete="CASCADE"), nullable=True, index=True)
+    issuing_staff_id = Column(Integer, ForeignKey("staff.id", ondelete="SET NULL"), nullable=True, index=True)
+    offense_category_id = Column(Integer, ForeignKey("offense_categories.id", ondelete="RESTRICT"), nullable=True, index=True)
     resident_response_id = Column(Integer, ForeignKey("resident_responses.id", ondelete="SET NULL"), nullable=True)
     board_outcome_id = Column(Integer, ForeignKey("disciplinary_board_outcomes.id", ondelete="SET NULL"), nullable=True)
     
     # Writeup Details
-    incident_date = Column(DateTime, nullable=False)
+    incident_date = Column(DateTime, nullable=False, index=True)
     incident_time = Column(String, nullable=True)  # HH:MM format
     incident_location = Column(String, nullable=True)
     incident_description = Column(Text, nullable=True)
@@ -78,11 +79,11 @@ class Writeup(Base):
     board_notes = Column(Text, nullable=True)
     
     # Status Tracking
-    status = Column(String, default="Draft")  # Draft, Submitted, Pending_Board_Review, Closed
+    status = Column(String, default="Draft", index=True)  # Draft, Submitted, Pending_Board_Review, Closed
     pdf_filename = Column(String, nullable=True)
     
-    date_created = Column(DateTime, default=datetime.utcnow)
-    date_modified = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    date_created = Column(DateTime, default=func.now())
+    date_modified = Column(DateTime, default=func.now(), onupdate=func.now())
     
     # Relationships
     youth = relationship("Youth", back_populates="writeups")

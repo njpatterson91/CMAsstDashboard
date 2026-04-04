@@ -1,17 +1,19 @@
 """
 SIR (Serious Incident Report) schemas
 """
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from datetime import datetime
 from typing import Optional
+
+from app.models.enums import SIRStatus, SIRSeverity
 
 
 class SIRBase(BaseModel):
     youth_id: int
-    title: str
-    description: Optional[str] = None
-    severity: Optional[str] = None
-    status: Optional[str] = "Open"
+    title: str = Field(..., max_length=255)
+    description: Optional[str] = Field(None, max_length=5000)
+    severity: Optional[SIRSeverity] = None
+    status: Optional[SIRStatus] = SIRStatus.OPEN
 
 
 class SIRCreate(SIRBase):
@@ -19,10 +21,10 @@ class SIRCreate(SIRBase):
 
 
 class SIRUpdate(BaseModel):
-    title: Optional[str] = None
-    description: Optional[str] = None
-    severity: Optional[str] = None
-    status: Optional[str] = None
+    title: Optional[str] = Field(None, max_length=255)
+    description: Optional[str] = Field(None, max_length=5000)
+    severity: Optional[SIRSeverity] = None
+    status: Optional[SIRStatus] = None
 
 
 class SIRResponse(SIRBase):

@@ -1,301 +1,145 @@
 import './App.css'
-import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom'
+import { useEffect, useCallback } from 'react'
+import { BrowserRouter as Router, Routes, Route, useNavigate } from 'react-router-dom'
 import { ThemeProvider as MuiThemeProvider, createTheme } from '@mui/material/styles'
 import CssBaseline from '@mui/material/CssBaseline'
 import { useTheme, ThemeProvider as CustomThemeProvider } from './context/ThemeContext'
+import { BASE_TYPOGRAPHY } from './config/themes'
 import { AuthProvider } from './context/AuthContext'
-import ErrorBoundary from './components/ErrorBoundary'
-import Layout from './components/Layout'
-import LoginPage from './pages/LoginPage'
-import Dashboard from './pages/Dashboard'
-import CoreDashboard from './pages/CoreDashboard'
-import StaffDashboard from './pages/StaffDashboard'
-import BMSDashboard from './pages/BMSDashboard'
-import VisitationDashboard from './pages/VisitationDashboard'
-import ToolsDashboard from './pages/ToolsDashboard'
-import PendingApproval from './pages/PendingApproval'
-import YouthTracking from './pages/YouthTracking'
-import StaffManagement from './pages/StaffManagement'
-import JSWManagement from './pages/JSWManagement'
-import ContractorManagement from './pages/ContractorManagement'
-import Writeups from './pages/Writeups'
-import WriteupAnalytics from './pages/WriteupAnalytics'
-import WriteupQueue from './pages/WriteupQueue'
-import PointTotals from './pages/PointTotals'
-import Visitations from './pages/Visitations'
-import ApprovedVisitors from './pages/ApprovedVisitors'
-import DormAssignments from './pages/DormAssignments'
-import SIRs from './pages/SIRs'
-import AuditTool from './pages/AuditTool'
-import Notes from './pages/Notes'
-import AdminPanel from './pages/AdminPanel'
+import { TabProvider, useTabContext } from './context/TabContext'
+import { WindowProvider } from './context/WindowContext'
+import { SnackbarProvider } from './context/SnackbarContext'
+import { ProtectedRoute } from './components/ProtectedRoute'
+import CRMLayout from './components/CRMLayout'
+import { matchPath } from './config/tabRegistry'
 
-const getTheme = (mode: 'light' | 'dark') =>
+// Eager-load login (needed before auth)
+import LoginPage from './pages/LoginPage'
+
+const buildMuiTheme = (palette: Record<string, any>) =>
   createTheme({
-    palette: {
-      mode,
-      primary: {
-        main: '#1976d2',
-        light: '#42a5f5',
-        dark: '#1565c0',
+    palette,
+    typography: BASE_TYPOGRAPHY,
+    components: {
+      MuiDialog: {
+        defaultProps: {
+          disablePortal: true,
+        },
       },
-      secondary: {
-        main: '#dc004e',
+      MuiButtonBase: {
+        styleOverrides: {
+          root: {
+            '&:focus-visible': {
+              outline: '2px solid',
+              outlineColor: palette.primary?.main ?? '#1976d2',
+              outlineOffset: '2px',
+            },
+          },
+        },
       },
-      background: {
-        default: mode === 'light' ? '#fafafa' : '#121212',
-        paper: mode === 'light' ? '#ffffff' : '#1e1e1e',
-      },
-    },
-    typography: {
-      fontFamily: [
-        '-apple-system',
-        'BlinkMacSystemFont',
-        '"Segoe UI"',
-        'Roboto',
-        '"Helvetica Neue"',
-        'Arial',
-        'sans-serif',
-      ].join(','),
     },
   })
 
+/**
+ * Handles deep-link routing and browser back/forward navigation.
+ * On initial load: opens the tab matching the current URL.
+ * On popstate (back/forward): activates the tab matching the new URL.
+ */
+function DeepLinkHandler() {
+  const navigate = useNavigate()
+  const { openTab, openTabs, activateTab } = useTabContext()
+
+  const openTabForPath = useCallback((path: string) => {
+    if (path === '/' || path === '/login') return
+
+    const result = matchPath(path)
+    if (!result) return
+
+    const { entry, params } = result
+    const hasParams = Object.keys(params).length > 0
+    openTab({
+      id: hasParams ? `${entry.key}-${Object.values(params).join('-')}` : entry.key,
+      label: entry.label,
+      componentKey: entry.key,
+      params: hasParams ? params : undefined,
+    })
+  }, [openTab])
+
+  // On initial mount: open tab for current URL path
+  useEffect(() => {
+    openTabForPath(window.location.pathname)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // Listen for browser back/forward (popstate)
+  useEffect(() => {
+    const handlePopState = () => {
+      const path = window.location.pathname
+      if (path === '/' || path === '/login') return
+
+      const result = matchPath(path)
+      if (!result) return
+
+      const { entry, params } = result
+      const hasParams = Object.keys(params).length > 0
+      const tabId = hasParams ? `${entry.key}-${Object.values(params).join('-')}` : entry.key
+
+      // If already open, just activate — otherwise open it
+      const existing = openTabs.find((t) => t.id === tabId)
+      if (existing) {
+        activateTab(tabId)
+      } else {
+        openTab({
+          id: tabId,
+          label: entry.label,
+          componentKey: entry.key,
+          params: hasParams ? params : undefined,
+        })
+      }
+    }
+    window.addEventListener('popstate', handlePopState)
+    return () => window.removeEventListener('popstate', handlePopState)
+  }, [openTabs, openTab, activateTab])
+
+  // Redirect /login → / after auth (React Router still handles /login route)
+  useEffect(() => {
+    if (window.location.pathname === '/login' && openTabs.length > 0) {
+      navigate('/', { replace: true })
+    }
+  }, [openTabs, navigate])
+
+  return null
+}
+
 function AppContent() {
-  const { mode } = useTheme()
-  const theme = getTheme(mode)
+  const { currentTheme } = useTheme()
+  const theme = buildMuiTheme(currentTheme.palette)
 
   return (
     <MuiThemeProvider theme={theme}>
       <CssBaseline />
+      <SnackbarProvider>
       <Router>
         <AuthProvider>
-          {/* Note: PoC routes are not protected - authentication will be added later */}
-          <Routes>
-            <Route path="/login" element={<LoginPage />} />
-            <Route
-              path="/"
-              element={
-                <Layout>
-                  <ErrorBoundary>
-                    <Dashboard />
-                  </ErrorBoundary>
-                </Layout>
-              }
-            />
-            <Route
-              path="/core-dashboard"
-              element={
-                <Layout>
-                  <ErrorBoundary>
-                    <CoreDashboard />
-                  </ErrorBoundary>
-                </Layout>
-              }
-            />
-            <Route
-              path="/staff-dashboard"
-              element={
-                <Layout>
-                  <ErrorBoundary>
-                    <StaffDashboard />
-                  </ErrorBoundary>
-                </Layout>
-              }
-            />
-            <Route
-              path="/bms-dashboard"
-              element={
-                <Layout>
-                  <ErrorBoundary>
-                    <BMSDashboard />
-                  </ErrorBoundary>
-                </Layout>
-              }
-            />
-            <Route
-              path="/visitation-dashboard"
-              element={
-                <Layout>
-                  <ErrorBoundary>
-                    <VisitationDashboard />
-                  </ErrorBoundary>
-                </Layout>
-              }
-            />
-            <Route
-              path="/tools-dashboard"
-              element={
-                <Layout>
-                  <ErrorBoundary>
-                    <ToolsDashboard />
-                  </ErrorBoundary>
-                </Layout>
-              }
-            />
-            <Route
-              path="/pending-approval"
-              element={
-                <Layout>
-                  <ErrorBoundary>
-                    <PendingApproval />
-                  </ErrorBoundary>
-                </Layout>
-              }
-            />
-            <Route
-              path="/youth"
-              element={
-                <Layout>
-                  <ErrorBoundary>
-                    <YouthTracking />
-                  </ErrorBoundary>
-                </Layout>
-              }
-            />
-            <Route
-              path="/staff"
-              element={
-                <Layout>
-                  <ErrorBoundary>
-                    <StaffManagement />
-                  </ErrorBoundary>
-                </Layout>
-              }
-            />
-            <Route
-              path="/jsw"
-              element={
-                <Layout>
-                  <ErrorBoundary>
-                    <JSWManagement />
-                  </ErrorBoundary>
-                </Layout>
-              }
-            />
-            <Route
-              path="/contractors"
-              element={
-                <Layout>
-                  <ErrorBoundary>
-                    <ContractorManagement />
-                  </ErrorBoundary>
-                </Layout>
-              }
-            />
-            <Route
-              path="/writeups"
-              element={
-                <Layout>
-                  <ErrorBoundary>
-                    <Writeups />
-                  </ErrorBoundary>
-                </Layout>
-              }
-            />
-            <Route
-              path="/writeup-analytics"
-              element={
-                <Layout>
-                  <ErrorBoundary>
-                    <WriteupAnalytics />
-                  </ErrorBoundary>
-                </Layout>
-              }
-            />
-            <Route
-              path="/writeup-queue"
-              element={
-                <Layout>
-                  <ErrorBoundary>
-                    <WriteupQueue />
-                  </ErrorBoundary>
-                </Layout>
-              }
-            />
-            <Route
-              path="/point-totals"
-              element={
-                <Layout>
-                  <ErrorBoundary>
-                    <PointTotals />
-                  </ErrorBoundary>
-                </Layout>
-              }
-            />
-            <Route
-              path="/visitations"
-              element={
-               <Layout>
-                  <ErrorBoundary>
-                    <Visitations />
-                  </ErrorBoundary>
-                </Layout>
-              }
-            />
-            <Route
-              path="/approved-visitors"
-              element={
-                <Layout>
-                  <ErrorBoundary>
-                    <ApprovedVisitors />
-                  </ErrorBoundary>
-                </Layout>
-              }
-            />
-            <Route
-              path="/dorm-assignments"
-              element={
-                <Layout>
-                  <ErrorBoundary>
-                    <DormAssignments />
-                  </ErrorBoundary>
-                </Layout>
-              }
-            />
-            <Route
-              path="/sirs"
-              element={
-                <Layout>
-                  <ErrorBoundary>
-                    <SIRs />
-                  </ErrorBoundary>
-                </Layout>
-              }
-            />
-            <Route
-              path="/audit"
-              element={
-                <Layout>
-                  <ErrorBoundary>
-                    <AuditTool />
-                  </ErrorBoundary>
-                </Layout>
-              }
-            />
-            <Route
-              path="/notes"
-              element={
-                <Layout>
-                  <ErrorBoundary>
-                    <Notes />
-                  </ErrorBoundary>
-                </Layout>
-              }
-            />
-            <Route
-              path="/admin"
-              element={
-                <Layout>
-                  <ErrorBoundary>
-                    <AdminPanel />
-                  </ErrorBoundary>
-                </Layout>
-              }
-            />
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
+          <TabProvider>
+            <WindowProvider>
+            <DeepLinkHandler />
+            <Routes>
+              <Route path="/login" element={<LoginPage />} />
+              <Route
+                path="*"
+                element={
+                  <ProtectedRoute>
+                    <CRMLayout />
+                  </ProtectedRoute>
+                }
+              />
+            </Routes>
+            </WindowProvider>
+          </TabProvider>
         </AuthProvider>
       </Router>
+      </SnackbarProvider>
     </MuiThemeProvider>
   )
 }

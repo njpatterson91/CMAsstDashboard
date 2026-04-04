@@ -1,135 +1,88 @@
-from fastapi import APIRouter, Depends, HTTPException, status, File, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, status, File, UploadFile, Query
 from sqlalchemy.orm import Session
 from app.database import get_db
-from app.models import Youth, Staff, JSW
+from app.utils.auth import get_current_user, require_role
+from app.models.user import User
 from app.schemas import YouthCreate, YouthUpdate, YouthResponse, YouthDetail
-from typing import List
-import os
-import shutil
-from pathlib import Path
+from app.services import YouthService
+from app.config import PHOTOS_DIR
+from typing import List, Dict, Any
 
 router = APIRouter()
 
-# Create data directory if it doesn't exist
-# Use relative path from app directory
-_base_dir = Path(__file__).parent.parent.parent.parent
-PHOTOS_DIR = Path(os.getenv("PHOTOS_DIR", _base_dir / "data" / "photos"))
+# Ensure photos directory exists
 PHOTOS_DIR.mkdir(parents=True, exist_ok=True)
 
 
 @router.get("/", response_model=List[YouthResponse])
-async def list_youth(db: Session = Depends(get_db)):
-    """Get all youth"""
-    youth = db.query(Youth).all()
-    return youth
+async def list_youth(
+    include_dismissed: bool = Query(False, description="Include dismissed youth in results"),
+    skip: int = Query(0, ge=0, description="Number of records to skip"),
+    limit: int = Query(200, ge=1, le=1000, description="Maximum number of records to return"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Get all youth. By default only returns active youth (status=0)."""
+    return YouthService.list_youth(db, include_dismissed=include_dismissed, skip=skip, limit=limit)
 
 
 @router.get("/{youth_id}", response_model=YouthDetail)
-async def get_youth(youth_id: int, db: Session = Depends(get_db)):
+async def get_youth(youth_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     """Get a specific youth by ID"""
-    youth = db.query(Youth).filter(Youth.id == youth_id).first()
-    if not youth:
-        raise HTTPException(status_code=404, detail="Youth not found")
-    return youth
+    return YouthService.get_or_404(db, youth_id, label="Youth")
 
 
 @router.post("/", response_model=YouthResponse)
-async def create_youth(youth: YouthCreate, db: Session = Depends(get_db)):
+async def create_youth(youth: YouthCreate, db: Session = Depends(get_db), current_user: User = Depends(require_role("admin", "case_manager"))):
     """Create a new youth record"""
-    # Validate foreign keys
-    if youth.jsw_id and not db.query(JSW).filter(JSW.id == youth.jsw_id).first():
-        raise HTTPException(status_code=400, detail="JSW not found")
-    if youth.case_manager_id and not db.query(Staff).filter(Staff.id == youth.case_manager_id).first():
-        raise HTTPException(status_code=400, detail="Case manager not found")
-    if youth.therapist_id and not db.query(Staff).filter(Staff.id == youth.therapist_id).first():
-        raise HTTPException(status_code=400, detail="Therapist not found")
-    
-    db_youth = Youth(**youth.model_dump())
-    db.add(db_youth)
-    db.commit()
-    db.refresh(db_youth)
-    return db_youth
+    return YouthService.create_youth(db, youth)
 
 
 @router.put("/{youth_id}", response_model=YouthResponse)
-async def update_youth(youth_id: int, youth: YouthUpdate, db: Session = Depends(get_db)):
+async def update_youth(youth_id: int, youth: YouthUpdate, db: Session = Depends(get_db), current_user: User = Depends(require_role("admin", "case_manager"))):
     """Update a youth record"""
-    db_youth = db.query(Youth).filter(Youth.id == youth_id).first()
-    if not db_youth:
-        raise HTTPException(status_code=404, detail="Youth not found")
-    
-    # Validate foreign keys if being updated
-    update_data = youth.model_dump(exclude_unset=True)
-    if "jsw_id" in update_data and update_data["jsw_id"] and not db.query(JSW).filter(JSW.id == update_data["jsw_id"]).first():
-        raise HTTPException(status_code=400, detail="JSW not found")
-    if "case_manager_id" in update_data and update_data["case_manager_id"] and not db.query(Staff).filter(Staff.id == update_data["case_manager_id"]).first():
-        raise HTTPException(status_code=400, detail="Case manager not found")
-    if "therapist_id" in update_data and update_data["therapist_id"] and not db.query(Staff).filter(Staff.id == update_data["therapist_id"]).first():
-        raise HTTPException(status_code=400, detail="Therapist not found")
-    
-    for field, value in update_data.items():
-        setattr(db_youth, field, value)
-    
-    db.commit()
-    db.refresh(db_youth)
-    return db_youth
+    return YouthService.update_youth(db, youth_id, youth)
 
 
 @router.delete("/{youth_id}")
-async def delete_youth(youth_id: int, db: Session = Depends(get_db)):
+async def delete_youth(youth_id: int, db: Session = Depends(get_db), current_user: User = Depends(require_role("admin", "case_manager"))):
     """Delete a youth record"""
-    db_youth = db.query(Youth).filter(Youth.id == youth_id).first()
-    if not db_youth:
-        raise HTTPException(status_code=404, detail="Youth not found")
-    
-    # Delete associated photo if it exists
-    if db_youth.photo_path and os.path.exists(db_youth.photo_path):
-        os.remove(db_youth.photo_path)
-    
-    db.delete(db_youth)
-    db.commit()
+    YouthService.delete_youth(db, youth_id)
     return {"message": "Youth deleted successfully"}
 
 
 @router.post("/{youth_id}/photo")
-async def upload_photo(youth_id: int, file: UploadFile = File(...), db: Session = Depends(get_db)):
+async def upload_photo(youth_id: int, file: UploadFile = File(...), db: Session = Depends(get_db), current_user: User = Depends(require_role("admin", "case_manager"))):
     """Upload a photo for a youth"""
-    db_youth = db.query(Youth).filter(Youth.id == youth_id).first()
-    if not db_youth:
-        raise HTTPException(status_code=404, detail="Youth not found")
-    
-    # Validate file type
-    allowed_types = ["image/jpeg", "image/png", "image/gif"]
-    if file.content_type not in allowed_types:
-        raise HTTPException(status_code=400, detail="Invalid file type. Only JPEG, PNG, and GIF are allowed.")
-    
-    # Delete old photo if it exists
-    if db_youth.photo_path and os.path.exists(db_youth.photo_path):
-        os.remove(db_youth.photo_path)
-    
-    # Save new photo
-    file_extension = file.filename.split(".")[-1]
-    filename = f"youth_{youth_id}.{file_extension}"
-    filepath = PHOTOS_DIR / filename
-    
-    with open(filepath, "wb") as buffer:
-        shutil.copyfileobj(file.file, buffer)
-    
-    db_youth.photo_path = str(filepath)
-    db.commit()
-    db.refresh(db_youth)
-    
-    return {"message": "Photo uploaded successfully", "photo_path": str(filepath)}
+    return await YouthService.upload_photo(db, youth_id, file)
 
 
 @router.get("/{youth_id}/photo")
-async def get_photo(youth_id: int, db: Session = Depends(get_db)):
+async def get_photo(youth_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     """Get photo path for a youth"""
-    db_youth = db.query(Youth).filter(Youth.id == youth_id).first()
-    if not db_youth:
-        raise HTTPException(status_code=404, detail="Youth not found")
-    
-    if not db_youth.photo_path:
+    youth = YouthService.get_or_404(db, youth_id, label="Youth")
+    if not youth.photo_path:
         raise HTTPException(status_code=404, detail="No photo found for this youth")
-    
-    return {"photo_path": db_youth.photo_path}
+    return {"photo_path": youth.photo_path}
+
+
+@router.get("/{youth_id}/phase-records")
+async def get_youth_phase_records(youth_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)) -> List[Dict[str, Any]]:
+    """Get all phase records for a youth"""
+    return YouthService.get_phase_records(db, youth_id)
+
+
+@router.get("/{youth_id}/profile")
+async def get_youth_profile(youth_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)) -> Dict[str, Any]:
+    """Get comprehensive youth profile with all related data"""
+    return YouthService.get_profile(db, youth_id)
+
+
+@router.get("/{youth_id}/weekly-points")
+async def get_youth_weekly_points(
+    youth_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Get writeup points per phase week (Mon-Sun) for a youth."""
+    return YouthService.get_weekly_points(db, youth_id)

@@ -1,6 +1,6 @@
 from io import BytesIO
 from sqlalchemy.orm import Session
-from app.models import RoomAssignment, Youth
+from app.models import RoomAssignment, Youth, DORM_CONFIG, DormName
 
 
 def generate_dorm_assignments_pdf(db: Session):
@@ -34,27 +34,19 @@ def generate_dorm_assignments_pdf(db: Session):
     styles = getSampleStyleSheet()
     story = []
     
-    # Define dorm/pod structure
-    dorms_pods = {
-        'Alpha': [1, 2, 3, 4],
-        'Bravo': [1, 2, 3, 4],
-        'Charlie': [1, 2],
-        'Delta': [1, 2],
-    }
-    
     # Generate pages for each dorm/pod
-    for dorm in ['Alpha', 'Bravo', 'Charlie', 'Delta']:
-        for pod in dorms_pods[dorm]:
+    for dorm_name, dorm_info in DORM_CONFIG.items():
+        for pod in dorm_info.pods:
             # Add title
             title_style = styles['Heading2']
-            title_text = Paragraph(f"<b>{dorm} Dorm - Pod {pod}</b>", title_style)
+            title_text = Paragraph(f"<b>{dorm_name.value} Dorm - Pod {pod}</b>", title_style)
             story.append(title_text)
             story.append(Spacer(1, 0.15*inch))
             
             # Get all rooms for this pod (12 rooms normally)
             pod_assignments = {
                 a.room_number: a for a in assignments 
-                if a.dorm == dorm and a.pod == pod
+                if a.dorm == dorm_name.value and a.pod == pod
             }
             
             # Create 10x3 grid (10 columns, 3 rows)

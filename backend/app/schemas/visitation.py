@@ -1,21 +1,23 @@
 """
 Visitation-related schemas
 """
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from datetime import datetime
 from typing import Optional
+
+from app.models.enums import ApprovedVisitorStatus
 
 
 # ============== APPROVED VISITOR SCHEMAS ==============
 class ApprovedVisitorBase(BaseModel):
     youth_id: int
-    first_name: str
-    last_name: str
-    relation_to_youth: str
-    phone: Optional[str] = None
-    notes: Optional[str] =None
+    first_name: str = Field(..., max_length=100)
+    last_name: str = Field(..., max_length=100)
+    relation_to_youth: str = Field(..., max_length=100)
+    phone: Optional[str] = Field(None, max_length=30)
+    notes: Optional[str] = Field(None, max_length=2000)
     is_active: Optional[bool] = True
-    status: Optional[str] = "pending"  # pending, approved, rejected
+    status: Optional[ApprovedVisitorStatus] = ApprovedVisitorStatus.PENDING
 
 
 class ApprovedVisitorCreate(ApprovedVisitorBase):
@@ -23,13 +25,13 @@ class ApprovedVisitorCreate(ApprovedVisitorBase):
 
 
 class ApprovedVisitorUpdate(BaseModel):
-    first_name: Optional[str] = None
-    last_name: Optional[str] = None
-    relation_to_youth: Optional[str] = None
-    phone: Optional[str] = None
-    notes: Optional[str] = None
+    first_name: Optional[str] = Field(None, max_length=100)
+    last_name: Optional[str] = Field(None, max_length=100)
+    relation_to_youth: Optional[str] = Field(None, max_length=100)
+    phone: Optional[str] = Field(None, max_length=30)
+    notes: Optional[str] = Field(None, max_length=2000)
     is_active: Optional[bool] = None
-    status: Optional[str] = None  # pending, approved, rejected
+    status: Optional[ApprovedVisitorStatus] = None
     approved_by_id: Optional[int] = None
 
 
@@ -48,10 +50,10 @@ class ApprovedVisitorResponse(ApprovedVisitorBase):
 class VisitationBase(BaseModel):
     youth_id: int
     approved_visitor_id: Optional[int] = None
-    visitor_name: Optional[str] = None
+    visitor_name: Optional[str] = Field(None, max_length=200)
     visit_date: datetime
     duration_minutes: Optional[int] = None
-    notes: Optional[str] = None
+    notes: Optional[str] = Field(None, max_length=2000)
 
 
 class VisitationCreate(VisitationBase):
@@ -60,10 +62,10 @@ class VisitationCreate(VisitationBase):
 
 class VisitationUpdate(BaseModel):
     approved_visitor_id: Optional[int] = None
-    visitor_name: Optional[str] = None
+    visitor_name: Optional[str] = Field(None, max_length=200)
     visit_date: Optional[datetime] = None
     duration_minutes: Optional[int] = None
-    notes: Optional[str] = None
+    notes: Optional[str] = Field(None, max_length=2000)
 
 
 class VisitationResponse(VisitationBase):

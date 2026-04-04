@@ -1,18 +1,18 @@
 """
 Staff-related schemas: Staff, Contractor, JSW
 """
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from datetime import datetime
 from typing import Optional
 
 
 # ============== STAFF SCHEMAS ==============
 class StaffBase(BaseModel):
-    first_name: str
-    last_name: str
-    position: str
+    first_name: str = Field(..., max_length=100)
+    last_name: str = Field(..., max_length=100)
+    position: str = Field(..., max_length=100)
     phone: Optional[int] = None  # 4-digit extension
-    email: Optional[str] = None
+    email: Optional[str] = Field(None, max_length=255)
 
 
 class StaffCreate(StaffBase):
@@ -20,11 +20,11 @@ class StaffCreate(StaffBase):
 
 
 class StaffUpdate(BaseModel):
-    first_name: Optional[str] = None
-    last_name: Optional[str] = None
-    position: Optional[str] = None
+    first_name: Optional[str] = Field(None, max_length=100)
+    last_name: Optional[str] = Field(None, max_length=100)
+    position: Optional[str] = Field(None, max_length=100)
     phone: Optional[int] = None
-    email: Optional[str] = None
+    email: Optional[str] = Field(None, max_length=255)
 
 
 class StaffResponse(StaffBase):
@@ -37,12 +37,12 @@ class StaffResponse(StaffBase):
 
 # ============== CONTRACTOR SCHEMAS ==============
 class ContractorBase(BaseModel):
-    first_name: str
-    last_name: str
-    company: Optional[str] = None
-    position: Optional[str] = None
-    phone: Optional[str] = None
-    email: Optional[str] = None
+    first_name: str = Field(..., max_length=100)
+    last_name: str = Field(..., max_length=100)
+    company: Optional[str] = Field(None, max_length=200)
+    position: Optional[str] = Field(None, max_length=100)
+    phone: Optional[str] = Field(None, max_length=30)
+    email: Optional[str] = Field(None, max_length=255)
 
 
 class ContractorCreate(ContractorBase):
@@ -50,12 +50,12 @@ class ContractorCreate(ContractorBase):
 
 
 class ContractorUpdate(BaseModel):
-    first_name: Optional[str] = None
-    last_name: Optional[str] = None
-    company: Optional[str] = None
-    position: Optional[str] = None
-    phone: Optional[str] = None
-    email: Optional[str] = None
+    first_name: Optional[str] = Field(None, max_length=100)
+    last_name: Optional[str] = Field(None, max_length=100)
+    company: Optional[str] = Field(None, max_length=200)
+    position: Optional[str] = Field(None, max_length=100)
+    phone: Optional[str] = Field(None, max_length=30)
+    email: Optional[str] = Field(None, max_length=255)
 
 
 class ContractorResponse(ContractorBase):
@@ -68,9 +68,9 @@ class ContractorResponse(ContractorBase):
 
 # ============== JSW SCHEMAS ==============
 class JSWBase(BaseModel):
-    first_name: str
-    last_name: str
-    phone: Optional[str] = None
+    first_name: str = Field(..., max_length=100)
+    last_name: str = Field(..., max_length=100)
+    phone: Optional[str] = Field(None, max_length=30)
 
 
 class JSWCreate(JSWBase):
@@ -78,9 +78,9 @@ class JSWCreate(JSWBase):
 
 
 class JSWUpdate(BaseModel):
-    first_name: Optional[str] = None
-    last_name: Optional[str] = None
-    phone: Optional[str] = None
+    first_name: Optional[str] = Field(None, max_length=100)
+    last_name: Optional[str] = Field(None, max_length=100)
+    phone: Optional[str] = Field(None, max_length=30)
 
 
 class JSWResponse(JSWBase):

@@ -1,36 +1,41 @@
-from fastapi import APIRouter, Depends, HTTPException, File, UploadFile, Query
-from sqlalchemy.orm import Session
-from sqlalchemy import func
+"""
+Core writeup CRUD endpoints — offense categories, resident responses,
+board outcomes, and writeup create/read/update/delete.
+
+PDF handling lives in writeup_pdfs.py; reports in writeup_reports.py.
+"""
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.orm import Session, joinedload
+import logging
+from typing import List, Optional
+from datetime import datetime
+
 from app.database import get_db
-from app.models import Writeup, Youth, OffenseCategory, ResidentResponse, DisciplinaryBoardOutcome
+from app.utils.auth import get_current_user, require_role
+from app.models.user import User
+from app.models import (
+    Writeup, Youth, OffenseCategory, ResidentResponse,
+    DisciplinaryBoardOutcome, WriteupStatus,
+)
 from app.schemas import (
     WriteupCreate, WriteupUpdate, WriteupResponse, WriteupDetail,
     OffenseCategoryCreate, OffenseCategoryResponse,
-    ResidentResponseCreate, ResidentResponseResponse,
-    DisciplinaryBoardOutcomeCreate, DisciplinaryBoardOutcomeResponse
+    ResidentResponseResponse, DisciplinaryBoardOutcomeResponse,
 )
-from typing import List, Optional
-from pathlib import Path
-import os
-import shutil
+from app.config import PDFS_DIR
 from app.utils.pdf_handler import PDFHandler
-from fastapi.responses import FileResponse
-from datetime import datetime
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-# Create data directory if it doesn't exist
-# Use relative paths from app directory
-_base_dir = Path(__file__).parent.parent.parent.parent
-PDFS_DIR = Path(os.getenv("PDFS_DIR", _base_dir / "data" / "writeup_pdfs"))
-TEMP_PDFS_DIR = Path(os.getenv("TEMP_PDFS_DIR", _base_dir / "data" / "temp_pdfs"))
+# Ensure PDF directory exists
 PDFS_DIR.mkdir(parents=True, exist_ok=True)
-TEMP_PDFS_DIR.mkdir(parents=True, exist_ok=True)
 
 
 # ============== OFFENSE CATEGORIES ==============
 @router.get("/offense-categories/", response_model=List[OffenseCategoryResponse])
-async def get_offense_categories(category_type: str = Query(None), db: Session = Depends(get_db)):
+async def get_offense_categories(category_type: str = Query(None), db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     """Get all offense categories, optionally filtered by type"""
     query = db.query(OffenseCategory).filter(OffenseCategory.is_active == True).order_by(OffenseCategory.order)
     
@@ -41,7 +46,7 @@ async def get_offense_categories(category_type: str = Query(None), db: Session =
 
 
 @router.post("/offense-categories/", response_model=OffenseCategoryResponse)
-async def create_offense_category(category: OffenseCategoryCreate, db: Session = Depends(get_db)):
+async def create_offense_category(category: OffenseCategoryCreate, db: Session = Depends(get_db), current_user: User = Depends(require_role("admin", "case_manager"))):
     """Create a new offense category"""
     db_category = OffenseCategory(**category.model_dump())
     db.add(db_category)
@@ -51,33 +56,53 @@ async def create_offense_category(category: OffenseCategoryCreate, db: Session =
         return db_category
     except Exception as e:
         db.rollback()
-        raise HTTPException(status_code=400, detail=f"Error creating offense category: {str(e)}")
+        logger.exception("Error creating offense category")
+        raise HTTPException(status_code=400, detail="Error creating offense category")
 
 
 # ============== RESIDENT RESPONSES ==============
 @router.get("/resident-responses/", response_model=List[ResidentResponseResponse])
-async def get_resident_responses(db: Session = Depends(get_db)):
+async def get_resident_responses(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     """Get all resident response options"""
     return db.query(ResidentResponse).all()
 
 
 # ============== DISCIPLINARY BOARD OUTCOMES ==============
 @router.get("/board-outcomes/", response_model=List[DisciplinaryBoardOutcomeResponse])
-async def get_board_outcomes(db: Session = Depends(get_db)):
+async def get_board_outcomes(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     """Get all disciplinary board outcome options"""
     return db.query(DisciplinaryBoardOutcome).all()
 
 
 # ============== WRITEUPS ==============
+@router.get("/status-counts")
+async def get_writeup_status_counts(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Get counts of writeups grouped by status (ignoring soft-deleted)."""
+    from sqlalchemy import func
+    rows = (
+        db.query(Writeup.status, func.count())
+        .filter(Writeup.is_deleted == False)  # noqa: E712
+        .group_by(Writeup.status)
+        .all()
+    )
+    return {status: count for status, count in rows}
+
+
 @router.get("/", response_model=List[WriteupResponse])
 async def list_writeups(
     youth_id: int = Query(None),
     status: str = Query(None),
     category_type: str = Query(None),
-    db: Session = Depends(get_db)
+    skip: int = Query(0, ge=0, description="Number of records to skip"),
+    limit: int = Query(200, ge=1, le=1000, description="Maximum number of records to return"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     """Get all writeups with optional filtering"""
-    query = db.query(Writeup)
+    query = db.query(Writeup).filter(Writeup.is_deleted == False)  # noqa: E712
     
     if youth_id:
         query = query.filter(Writeup.youth_id == youth_id)
@@ -86,26 +111,148 @@ async def list_writeups(
     if category_type:
         query = query.join(OffenseCategory).filter(OffenseCategory.category_type == category_type)
     
-    return query.order_by(Writeup.incident_date.desc()).all()
+    return query.order_by(Writeup.incident_date.desc()).offset(skip).limit(limit).all()
+
+
+@router.get("/pending-dboard")
+async def get_pending_dboard_writeups(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """
+    Get all writeups pending disciplinary board review with youth names.
+    Used for matching uploaded completed PDFs to existing writeup records.
+    """
+    from sqlalchemy.orm import joinedload
+    from app.models.youth import Youth
+
+    writeups = (
+        db.query(Writeup)
+        .options(joinedload(Writeup.youth), joinedload(Writeup.offense_category))
+        .join(Youth, Writeup.youth_id == Youth.id, isouter=True)
+        .filter(Writeup.status == WriteupStatus.PENDING_BOARD_REVIEW)
+        .filter(Writeup.is_deleted == False)  # noqa: E712
+        .order_by(Youth.last_name.asc(), Youth.first_name.asc(), Writeup.incident_date.desc())
+        .all()
+    )
+    
+    result = []
+    for writeup in writeups:
+        youth = writeup.youth
+        youth_name = f"{youth.last_name}, {youth.first_name}" if youth else "Unknown"
+        offense = writeup.offense_category
+        offense_name = offense.category_name if offense else "Unknown"
+        
+        result.append({
+            "id": writeup.id,
+            "youth_id": writeup.youth_id,
+            "youth_name": youth_name,
+            "offense_category_name": offense_name,
+            "incident_date": writeup.incident_date.isoformat() if writeup.incident_date else None,
+            "incident_time": writeup.incident_time,
+            "incident_location": writeup.incident_location,
+            "status": writeup.status,
+            "current_pdf": writeup.pdf_filename
+        })
+    
+    return result
+
+
+@router.get("/deferred-dboard")
+async def get_deferred_dboard_writeups(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """
+    Get all writeups deferred from the dboard upload process (missing PDF).
+    """
+    from sqlalchemy.orm import joinedload
+    from app.models.youth import Youth
+
+    writeups = (
+        db.query(Writeup)
+        .options(joinedload(Writeup.youth), joinedload(Writeup.offense_category))
+        .join(Youth, Writeup.youth_id == Youth.id, isouter=True)
+        .filter(Writeup.status == WriteupStatus.DEFERRED_MISSING_PDF)
+        .filter(Writeup.is_deleted == False)  # noqa: E712
+        .order_by(Youth.last_name.asc(), Youth.first_name.asc(), Writeup.incident_date.desc())
+        .all()
+    )
+
+    result = []
+    for writeup in writeups:
+        youth = writeup.youth
+        youth_name = f"{youth.last_name}, {youth.first_name}" if youth else "Unknown"
+        offense = writeup.offense_category
+        offense_name = offense.category_name if offense else "Unknown"
+
+        result.append({
+            "id": writeup.id,
+            "youth_id": writeup.youth_id,
+            "youth_name": youth_name,
+            "offense_category_name": offense_name,
+            "incident_date": writeup.incident_date.isoformat() if writeup.incident_date else None,
+            "incident_time": writeup.incident_time,
+            "incident_location": writeup.incident_location,
+            "status": writeup.status,
+            "current_pdf": writeup.pdf_filename,
+        })
+
+    return result
+
+
+@router.post("/{writeup_id}/defer-dboard")
+async def defer_dboard_writeup(writeup_id: int, db: Session = Depends(get_db), current_user: User = Depends(require_role("admin", "case_manager"))):
+    """
+    Defer a Pending_Board_Review writeup so it moves out of the active pending list.
+    Sets status to Deferred_Missing_PDF.
+    """
+    writeup = db.query(Writeup).filter(Writeup.id == writeup_id, Writeup.is_deleted == False).first()  # noqa: E712
+    if not writeup:
+        raise HTTPException(status_code=404, detail="Writeup not found")
+    if writeup.status != WriteupStatus.PENDING_BOARD_REVIEW:
+        raise HTTPException(status_code=400, detail="Only Pending_Board_Review writeups can be deferred")
+
+    writeup.status = WriteupStatus.DEFERRED_MISSING_PDF
+    from datetime import datetime, timezone
+    writeup.date_modified = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(writeup)
+
+    return {"message": "Writeup deferred", "writeup_id": writeup.id, "status": writeup.status}
+
+
+@router.post("/{writeup_id}/restore-dboard")
+async def restore_dboard_writeup(writeup_id: int, db: Session = Depends(get_db), current_user: User = Depends(require_role("admin", "case_manager"))):
+    """
+    Restore a deferred writeup back to Pending_Board_Review.
+    """
+    writeup = db.query(Writeup).filter(Writeup.id == writeup_id, Writeup.is_deleted == False).first()  # noqa: E712
+    if not writeup:
+        raise HTTPException(status_code=404, detail="Writeup not found")
+    if writeup.status != WriteupStatus.DEFERRED_MISSING_PDF:
+        raise HTTPException(status_code=400, detail="Only deferred writeups can be restored")
+
+    writeup.status = WriteupStatus.PENDING_BOARD_REVIEW
+    from datetime import datetime, timezone
+    writeup.date_modified = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(writeup)
+
+    return {"message": "Writeup restored to pending", "writeup_id": writeup.id, "status": writeup.status}
 
 
 @router.get("/{writeup_id}", response_model=WriteupDetail)
-async def get_writeup(writeup_id: int, db: Session = Depends(get_db)):
+async def get_writeup(writeup_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     """Get a specific writeup with full details"""
-    writeup = db.query(Writeup).filter(Writeup.id == writeup_id).first()
+    writeup = db.query(Writeup).filter(Writeup.id == writeup_id, Writeup.is_deleted == False).first()  # noqa: E712
     if not writeup:
         raise HTTPException(status_code=404, detail="Writeup not found")
     return writeup
 
 
 @router.post("/", response_model=WriteupResponse)
-async def create_writeup(writeup: WriteupCreate, db: Session = Depends(get_db)):
+async def create_writeup(writeup: WriteupCreate, db: Session = Depends(get_db), current_user: User = Depends(require_role("admin", "case_manager"))):
     """
     Create a new writeup with normalized offense category reference.
     """
     # Validate youth exists (if provided)
     if writeup.youth_id:
-        if not db.query(Youth).filter(Youth.id == writeup.youth_id).first():
+        if not db.query(Youth).filter(Youth.id == writeup.youth_id, Youth.is_deleted == False).first():  # noqa: E712
             raise HTTPException(status_code=400, detail="Youth not found")
     
     # Validate offense category exists (if provided)
@@ -124,7 +271,7 @@ async def create_writeup(writeup: WriteupCreate, db: Session = Depends(get_db)):
         youth_statement=writeup.youth_statement,
         issuing_staff_id=writeup.issuing_staff_id,
         issuing_staff_name=writeup.issuing_staff_name,
-        status="Draft"
+        status=WriteupStatus.DRAFT
     )
     db.add(db_writeup)
     db.commit()
@@ -134,9 +281,9 @@ async def create_writeup(writeup: WriteupCreate, db: Session = Depends(get_db)):
 
 
 @router.put("/{writeup_id}", response_model=WriteupResponse)
-async def update_writeup(writeup_id: int, writeup: WriteupUpdate, db: Session = Depends(get_db)):
+async def update_writeup(writeup_id: int, writeup: WriteupUpdate, db: Session = Depends(get_db), current_user: User = Depends(require_role("admin", "case_manager"))):
     """Update a writeup"""
-    db_writeup = db.query(Writeup).filter(Writeup.id == writeup_id).first()
+    db_writeup = db.query(Writeup).filter(Writeup.id == writeup_id, Writeup.is_deleted == False).first()  # noqa: E712
     if not db_writeup:
         raise HTTPException(status_code=404, detail="Writeup not found")
     
@@ -144,7 +291,7 @@ async def update_writeup(writeup_id: int, writeup: WriteupUpdate, db: Session = 
     
     # Validate foreign key references if being updated
     if "youth_id" in update_data and update_data["youth_id"]:
-        youth = db.query(Youth).filter(Youth.id == update_data["youth_id"]).first()
+        youth = db.query(Youth).filter(Youth.id == update_data["youth_id"], Youth.is_deleted == False).first()  # noqa: E712
         if not youth:
             raise HTTPException(status_code=400, detail="Youth not found")
     
@@ -170,8 +317,8 @@ async def update_writeup(writeup_id: int, writeup: WriteupUpdate, db: Session = 
         setattr(db_writeup, field, value)
     
     should_rename_pdf = (
-        new_status in ["Submitted", "Pending_Board_Review"] and
-        old_status == "Draft" and
+        new_status in [WriteupStatus.SUBMITTED, WriteupStatus.PENDING_BOARD_REVIEW] and
+        old_status == WriteupStatus.DRAFT and
         db_writeup.pdf_filename and
         db_writeup.youth_id and
         db_writeup.incident_date
@@ -196,28 +343,26 @@ async def update_writeup(writeup_id: int, writeup: WriteupUpdate, db: Session = 
                     # Default time if none available
                     incident_time = "00:00"
                 
-                # Generate new filename
+                # Generate new filename (auto-deduplicates against existing files)
                 new_filename = PDFHandler.generate_pdf_filename(
                     youth_last_name=youth.last_name,
                     youth_first_name=youth.first_name,
                     incident_date=incident_date_obj,
-                    incident_time=incident_time
+                    incident_time=incident_time,
+                    target_dir=str(PDFS_DIR)
                 )
                 
                 # Get old and new paths
                 old_path = PDFS_DIR / db_writeup.pdf_filename
                 new_path = PDFS_DIR / new_filename
                 
-                # Rename the file if old file exists and new file doesn't
-                if old_path.exists() and not new_path.exists():
+                # Rename the file
+                if old_path.exists():
                     old_path.rename(new_path)
-                    db_writeup.pdf_filename = new_filename
-                elif not old_path.exists():
-                    # Old file doesn't exist, just update the filename in DB
-                    db_writeup.pdf_filename = new_filename
+                db_writeup.pdf_filename = new_filename
         except Exception as e:
             # Log error but don't fail the update
-            print(f"Warning: Failed to rename PDF: {str(e)}")
+            logger.warning(f"Failed to rename PDF: {str(e)}")
     
     db.commit()
     db.refresh(db_writeup)
@@ -225,280 +370,13 @@ async def update_writeup(writeup_id: int, writeup: WriteupUpdate, db: Session = 
 
 
 @router.delete("/{writeup_id}")
-async def delete_writeup(writeup_id: int, db: Session = Depends(get_db)):
-    """Delete a writeup"""
-    db_writeup = db.query(Writeup).filter(Writeup.id == writeup_id).first()
+async def delete_writeup(writeup_id: int, db: Session = Depends(get_db), current_user: User = Depends(require_role("admin", "case_manager"))):
+    """Soft-delete a writeup"""
+    db_writeup = db.query(Writeup).filter(Writeup.id == writeup_id, Writeup.is_deleted == False).first()  # noqa: E712
     if not db_writeup:
         raise HTTPException(status_code=404, detail="Writeup not found")
     
-    db.delete(db_writeup)
+    db_writeup.soft_delete(current_user.id)
     db.commit()
     return {"message": "Writeup deleted successfully"}
-
-
-# ============== PDF HANDLING ==============
-@router.post("/upload-pdf")
-async def upload_pdf(file: UploadFile = File(...)):
-    """
-    Upload and validate a PDF file.
-    """
-    # Validate file type
-    if not file.filename.endswith(".pdf"):
-        raise HTTPException(status_code=400, detail="Only PDF files are allowed")
-    
-    # Save PDF temporarily
-    temp_path = str(TEMP_PDFS_DIR / file.filename)
-    try:
-        with open(temp_path, "wb") as buffer:
-            shutil.copyfileobj(file.file, buffer)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to save PDF: {str(e)}")
-    
-    # Validate PDF
-    is_valid, error_msg, page_count = PDFHandler.validate_pdf(temp_path)
-    if not is_valid:
-        Path(temp_path).unlink(missing_ok=True)
-        raise HTTPException(status_code=400, detail=error_msg)
-    
-    return {
-        "message": "PDF uploaded successfully",
-        "filename": file.filename,
-        "page_count": page_count,
-        "status": "ready"
-    }
-
-
-@router.get("/preview/{temp_filename}")
-async def get_pdf_preview(temp_filename: str):
-    """
-    Serve a temporary PDF file for preview.
-    Only allows reading from temp_pdfs directory.
-    """
-    # Prevent directory traversal attacks
-    if ".." in temp_filename or temp_filename.startswith("/"):
-        raise HTTPException(status_code=400, detail="Invalid filename")
-    
-    pdf_path = TEMP_PDFS_DIR / temp_filename
-    
-    if not pdf_path.exists():
-        raise HTTPException(status_code=404, detail="PDF not found")
-    
-    return FileResponse(
-        path=pdf_path,
-        media_type="application/pdf",
-        filename=temp_filename
-    )
-
-
-@router.post("/split-pdf")
-async def split_pdf(payload: dict, db: Session = Depends(get_db)):
-    """
-    Split a validated PDF into individual 2-page writeups.
-    Creates a draft Writeup record for each 2-page chunk.
-    
-    Request: {"pdf_filename": "uploaded_file.pdf"}
-    Response: Array of created Writeup objects
-    """
-    pdf_filename = payload.get("pdf_filename")
-    
-    if not pdf_filename:
-        raise HTTPException(status_code=400, detail="pdf_filename is required")
-    
-    # Prevent directory traversal
-    if ".." in pdf_filename or pdf_filename.startswith("/"):
-        raise HTTPException(status_code=400, detail="Invalid filename")
-    
-    temp_pdf_path = TEMP_PDFS_DIR / pdf_filename
-    
-    if not temp_pdf_path.exists():
-        raise HTTPException(status_code=404, detail="PDF not found in temporary storage")
-    
-    try:
-        # Validate PDF
-        is_valid, error_msg, page_count = PDFHandler.validate_pdf(str(temp_pdf_path))
-        if not is_valid:
-            raise HTTPException(status_code=400, detail=f"Invalid PDF: {error_msg}")
-        
-        print(f"✓ PDF validated: {page_count} pages")
-        
-        # Split PDF into physical files
-        base_name = temp_pdf_path.stem  # filename without extension
-        output_base_path = str(PDFS_DIR / f"{base_name}.pdf")
-        
-        print(f"Splitting PDF: {temp_pdf_path} -> {output_base_path}")
-        
-        success, split_error, chunk_filenames = PDFHandler.split_pdf_two_pages(
-            str(temp_pdf_path),
-            output_base_path
-        )
-        
-        if not success:
-            raise HTTPException(status_code=500, detail=f"Failed to split PDF: {split_error}")
-        
-        print(f"✓ PDF split into {len(chunk_filenames)} chunks: {chunk_filenames}")
-        
-        # Split PDF into individual writeups
-        created_writeup_ids = []
-        num_writeups = len(chunk_filenames)
-        
-        # For each 2-page chunk, create a writeup record
-        for writeup_num, chunk_filename in enumerate(chunk_filenames, start=1):
-            # Create draft writeup record with the actual chunk filename
-            # Note: These are created as drafts without offense category assigned
-            # The user will fill in details in the second tab
-            new_writeup = Writeup(
-                youth_id=None,  # Will be assigned in details form
-                offense_category_id=None,  # Will be assigned in details form
-                incident_date=datetime.utcnow(),
-                incident_location="",  # Will be filled in form
-                status="Draft",
-                pdf_filename=chunk_filename
-            )
-            
-            db.add(new_writeup)
-            db.flush()  # Flush to get the ID
-            created_writeup_ids.append(new_writeup.id)
-        
-        # Commit all writeups
-        db.commit()
-        
-        # Fetch the created writeups by their IDs
-        created_writeups = db.query(Writeup).filter(Writeup.id.in_(created_writeup_ids)).all()
-        
-        # Clean up temporary file
-        temp_pdf_path.unlink(missing_ok=True)
-        
-        return {
-            "message": f"Successfully split PDF into {num_writeups} writeup(s)",
-            "writeup_count": num_writeups,
-            "writeups": [WriteupResponse.from_orm(w) for w in created_writeups]
-        }
-        
-    except HTTPException as e:
-        raise e
-    except Exception as e:
-        db.rollback()
-        raise HTTPException(status_code=500, detail=f"Error splitting PDF: {str(e)}")
-
-
-@router.get("/pdf/{writeup_id}")
-async def get_writeup_pdf(writeup_id: int, db: Session = Depends(get_db)):
-    """
-    Serve the PDF file associated with a writeup.
-    """
-    writeup = db.query(Writeup).filter(Writeup.id == writeup_id).first()
-    if not writeup:
-        raise HTTPException(status_code=404, detail="Writeup not found")
-    
-    if not writeup.pdf_filename:
-        raise HTTPException(status_code=404, detail="No PDF associated with this writeup")
-    
-    # Prevent directory traversal attacks
-    if ".." in writeup.pdf_filename or writeup.pdf_filename.startswith("/"):
-        raise HTTPException(status_code=400, detail="Invalid filename")
-    
-    pdf_path = PDFS_DIR / writeup.pdf_filename
-    
-    if not pdf_path.exists():
-        raise HTTPException(status_code=404, detail="PDF file not found")
-    
-    return FileResponse(
-        path=pdf_path,
-        media_type="application/pdf",
-        headers={
-            "Content-Disposition": f"inline; filename={writeup.pdf_filename}",
-            "Cache-Control": "public, max-age=3600"
-        }
-    )
-
-
-# ============== POINT TOTALS ==============
-@router.get("/point-totals/")
-async def get_point_totals(
-    start_date: Optional[str] = Query(None),
-    end_date: Optional[str] = Query(None),
-    include_draft: bool = Query(True),
-    include_pending: bool = Query(True),
-    security_level: Optional[str] = Query(None),
-    db: Session = Depends(get_db)
-):
-    """
-    Get point totals for all youth in date range.
-    
-    Args:
-        start_date: Start date (YYYY-MM-DD)
-        end_date: End date (YYYY-MM-DD)
-        include_draft: Include writeups with status 'Draft'
-        include_pending: Include writeups with status 'Pending_Board_Review'
-        security_level: Filter by youth security level ('Staff Secure', 'Hardware Secure')
-    
-    Returns:
-        List of youth with their point totals, sorted alphabetically
-    """
-    # Build statuses to include
-    statuses = []
-    if include_draft:
-        statuses.append("Draft")
-    if include_pending:
-        statuses.append("Pending_Board_Review")
-    # Always include Submitted and Closed
-    statuses.extend(["Submitted", "Closed"])
-    
-    # Base query: join Youth, Writeup, OffenseCategory
-    query = db.query(
-        Youth.id,
-        Youth.first_name,
-        Youth.last_name,
-        Youth.security_level,
-        func.sum(OffenseCategory.points).label("total_points")
-    ).join(
-        Writeup, Youth.id == Writeup.youth_id
-    ).join(
-        OffenseCategory, Writeup.offense_category_id == OffenseCategory.id
-    )
-    
-    # Filter by status
-    query = query.filter(Writeup.status.in_(statuses))
-    
-    # Filter by date range if provided
-    if start_date:
-        try:
-            start_dt = datetime.strptime(start_date, "%Y-%m-%d")
-            query = query.filter(Writeup.incident_date >= start_dt)
-        except ValueError:
-            raise HTTPException(status_code=400, detail="Invalid start_date format. Use YYYY-MM-DD")
-    
-    if end_date:
-        try:
-            end_dt = datetime.strptime(end_date, "%Y-%m-%d")
-            # Include the entire end date (set to end of day)
-            end_dt = end_dt.replace(hour=23, minute=59, second=59)
-            query = query.filter(Writeup.incident_date <= end_dt)
-        except ValueError:
-            raise HTTPException(status_code=400, detail="Invalid end_date format. Use YYYY-MM-DD")
-    
-    # Filter by security level if provided
-    if security_level:
-        query = query.filter(Youth.security_level == security_level)
-    
-    # Group by youth and order alphabetically
-    query = query.group_by(Youth.id, Youth.first_name, Youth.last_name, Youth.security_level)
-    query = query.order_by(Youth.last_name, Youth.first_name)
-    
-    results = query.all()
-    
-    # Format results
-    point_totals = [
-        {
-            "youth_id": row.id,
-            "first_name": row.first_name,
-            "last_name": row.last_name,
-            "full_name": f"{row.last_name}, {row.first_name}",
-            "security_level": row.security_level,
-            "total_points": int(row.total_points or 0)
-        }
-        for row in results
-    ]
-    
-    return point_totals
 

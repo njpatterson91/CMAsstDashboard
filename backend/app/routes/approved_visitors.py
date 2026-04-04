@@ -1,8 +1,11 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session, joinedload
 from app.database import get_db
-from app.models import ApprovedVisitor, Youth, Staff, JSW
+from app.utils.auth import get_current_user, require_role
+from app.models.user import User
+from app.models import ApprovedVisitor, Youth, Staff, ApprovedVisitorStatus
 from app.schemas import ApprovedVisitorCreate, ApprovedVisitorUpdate, ApprovedVisitorResponse
+from app.services import ApprovedVisitorService
 from typing import List, Optional
 from datetime import datetime
 
@@ -10,9 +13,9 @@ router = APIRouter()
 
 
 @router.get("/", response_model=List[ApprovedVisitorResponse])
-async def list_approved_visitors(youth_id: int = None, is_active: bool = None, status: str = None, db: Session = Depends(get_db)):
+async def list_approved_visitors(youth_id: int = None, is_active: bool = None, status: str = None, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     """Get all approved visitors with optional filtering"""
-    query = db.query(ApprovedVisitor)
+    query = db.query(ApprovedVisitor).filter(ApprovedVisitor.is_deleted == False)  # noqa: E712
     
     if youth_id:
         query = query.filter(ApprovedVisitor.youth_id == youth_id)
@@ -27,26 +30,27 @@ async def list_approved_visitors(youth_id: int = None, is_active: bool = None, s
 
 
 @router.get("/{visitor_id}", response_model=ApprovedVisitorResponse)
-async def get_approved_visitor(visitor_id: int, db: Session = Depends(get_db)):
+async def get_approved_visitor(visitor_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     """Get a specific approved visitor"""
-    visitor = db.query(ApprovedVisitor).filter(ApprovedVisitor.id == visitor_id).first()
+    visitor = db.query(ApprovedVisitor).filter(ApprovedVisitor.id == visitor_id, ApprovedVisitor.is_deleted == False).first()  # noqa: E712
     if not visitor:
         raise HTTPException(status_code=404, detail="Approved visitor not found")
     return visitor
 
 
 @router.post("/", response_model=ApprovedVisitorResponse)
-async def create_approved_visitor(visitor: ApprovedVisitorCreate, db: Session = Depends(get_db)):
+async def create_approved_visitor(visitor: ApprovedVisitorCreate, db: Session = Depends(get_db), current_user: User = Depends(require_role("admin", "case_manager"))):
     """Create a new approved visitor"""
     # Validate youth exists
-    if not db.query(Youth).filter(Youth.id == visitor.youth_id).first():
+    if not db.query(Youth).filter(Youth.id == visitor.youth_id, Youth.is_deleted == False).first():  # noqa: E712
         raise HTTPException(status_code=400, detail="Youth not found")
     
     # Check if visitor already exists for this youth
     existing = db.query(ApprovedVisitor).filter(
         ApprovedVisitor.youth_id == visitor.youth_id,
         ApprovedVisitor.first_name == visitor.first_name,
-        ApprovedVisitor.last_name == visitor.last_name
+        ApprovedVisitor.last_name == visitor.last_name,
+        ApprovedVisitor.is_deleted == False,  # noqa: E712
     ).first()
     
     if existing:
@@ -60,79 +64,40 @@ async def create_approved_visitor(visitor: ApprovedVisitorCreate, db: Session = 
 
 
 @router.put("/{visitor_id}", response_model=ApprovedVisitorResponse)
-async def update_approved_visitor(visitor_id: int, visitor: ApprovedVisitorUpdate, db: Session = Depends(get_db)):
+async def update_approved_visitor(visitor_id: int, visitor: ApprovedVisitorUpdate, db: Session = Depends(get_db), current_user: User = Depends(require_role("admin", "case_manager"))):
     """Update an approved visitor"""
-    db_visitor = db.query(ApprovedVisitor).filter(ApprovedVisitor.id == visitor_id).first()
-    if not db_visitor:
-        raise HTTPException(status_code=404, detail="Approved visitor not found")
-    
-    update_data = visitor.model_dump(exclude_unset=True)
-    for field, value in update_data.items():
-        setattr(db_visitor, field, value)
-    
-    db.commit()
-    db.refresh(db_visitor)
-    return db_visitor
+    return ApprovedVisitorService.update(db, visitor_id, visitor)
 
 
 @router.delete("/{visitor_id}")
-async def delete_approved_visitor(visitor_id: int, db: Session = Depends(get_db)):
+async def delete_approved_visitor(visitor_id: int, db: Session = Depends(get_db), current_user: User = Depends(require_role("admin", "case_manager"))):
     """Delete an approved visitor"""
-    db_visitor = db.query(ApprovedVisitor).filter(ApprovedVisitor.id == visitor_id).first()
-    if not db_visitor:
-        raise HTTPException(status_code=404, detail="Approved visitor not found")
-    
-    db.delete(db_visitor)
-    db.commit()
+    ApprovedVisitorService.delete(db, visitor_id)
     return {"message": "Approved visitor deleted successfully"}
 
 
 @router.post("/{visitor_id}/approve")
-async def approve_visitor(visitor_id: int, approved_by_id: int, db: Session = Depends(get_db)):
+async def approve_visitor(visitor_id: int, approved_by_id: int, db: Session = Depends(get_db), current_user: User = Depends(require_role("admin", "case_manager"))):
     """Approve a pending visitor"""
-    db_visitor = db.query(ApprovedVisitor).filter(ApprovedVisitor.id == visitor_id).first()
-    if not db_visitor:
-        raise HTTPException(status_code=404, detail="Visitor not found")
-    
-    # Validate approver exists
-    if not db.query(Staff).filter(Staff.id == approved_by_id).first():
+    if not db.query(Staff).filter(Staff.id == approved_by_id, Staff.is_deleted == False).first():  # noqa: E712
         raise HTTPException(status_code=400, detail="Approving staff member not found")
-    
-    db_visitor.status = "approved"
-    db_visitor.approval_date = datetime.utcnow()
-    db_visitor.approved_by_id = approved_by_id
-    db_visitor.is_active = True
-    
-    db.commit()
-    db.refresh(db_visitor)
-    return {"message": "Visitor approved successfully", "visitor": db_visitor}
+    visitor = ApprovedVisitorService.approve(db, visitor_id, approved_by_id)
+    return {"message": "Visitor approved successfully", "visitor": visitor}
 
 
 @router.post("/{visitor_id}/reject")
-async def reject_visitor(visitor_id: int, rejected_by_id: int, db: Session = Depends(get_db)):
+async def reject_visitor(visitor_id: int, rejected_by_id: int, db: Session = Depends(get_db), current_user: User = Depends(require_role("admin", "case_manager"))):
     """Reject a pending visitor"""
-    db_visitor = db.query(ApprovedVisitor).filter(ApprovedVisitor.id == visitor_id).first()
-    if not db_visitor:
-        raise HTTPException(status_code=404, detail="Visitor not found")
-    
-    # Validate rejector exists
-    if not db.query(Staff).filter(Staff.id == rejected_by_id).first():
+    if not db.query(Staff).filter(Staff.id == rejected_by_id, Staff.is_deleted == False).first():  # noqa: E712
         raise HTTPException(status_code=400, detail="Rejecting staff member not found")
-    
-    db_visitor.status = "rejected"
-    db_visitor.approval_date = datetime.utcnow()
-    db_visitor.approved_by_id = rejected_by_id
-    db_visitor.is_active = False
-    
-    db.commit()
-    db.refresh(db_visitor)
-    return {"message": "Visitor rejected successfully", "visitor": db_visitor}
+    visitor = ApprovedVisitorService.reject(db, visitor_id, rejected_by_id)
+    return {"message": "Visitor rejected successfully", "visitor": visitor}
 
 
 @router.get("/youth-with-staff/list")
-async def get_youth_with_staff(db: Session = Depends(get_db)):
+async def get_youth_with_staff(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     """Get all youth with their JSW, case manager, and therapist info"""
-    youth_list = db.query(Youth).options(
+    youth_list = db.query(Youth).filter(Youth.is_deleted == False).options(  # noqa: E712
         joinedload(Youth.jsw),
         joinedload(Youth.case_manager),
         joinedload(Youth.therapist)

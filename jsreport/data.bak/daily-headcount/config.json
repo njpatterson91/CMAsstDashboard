@@ -1,0 +1,16 @@
+{
+    "_id": "daily-headcount-001",
+    "shortid": "hc001",
+    "name": "daily-headcount",
+    "$entitySet": "templates",
+    "engine": "handlebars",
+    "recipe": "chrome-pdf",
+    "chrome": {
+        "marginTop": "0",
+        "marginBottom": "0",
+        "marginLeft": "0",
+        "marginRight": "0",
+        "format": "Letter",
+        "printBackground": true
+    }
+}

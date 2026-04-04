@@ -1,49 +1,39 @@
-import { useState, useEffect } from 'react'
+import React, { useState, useMemo, useRef } from 'react'
 import {
   Box,
   Container,
   Typography,
-  Card,
-  CardContent,
   Button,
   Grid,
   Paper,
-  Chip,
   Select,
   MenuItem,
   FormControl,
   InputLabel,
-  Dialog,
-  DialogTitle,
-  DialogContent,
-  DialogActions,
-  List,
-  ListItem,
-  ListItemText,
   CircularProgress,
   Alert,
   TextField,
-  useTheme,
+  Table,
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TableRow,
+  Autocomplete,
+  IconButton,
+  Tooltip,
 } from '@mui/material'
-import EditIcon from '@mui/icons-material/Edit'
 import ClearIcon from '@mui/icons-material/Clear'
+import DeleteSweepIcon from '@mui/icons-material/DeleteSweep'
 import FileDownloadIcon from '@mui/icons-material/FileDownload'
+import SearchIcon from '@mui/icons-material/Search'
 import { apiClient } from '../services/api'
 import { getErrorMessage } from '../utils/errorHandler'
+import { getYouthName } from '../utils/nameHelpers'
+import { ConfirmDialog } from '../components/common'
 import { generateDormAssignmentsPDF } from '../utils/pdfGenerator'
-
-interface Youth {
-  id: number
-  first_name: string
-  last_name: string
-}
-
-interface Room {
-  id?: number
-  number: number
-  pod: number
-  occupant_id?: number
-}
+import { useYouth } from '../hooks/queries/useYouth'
+import { useRoomAssignments } from '../hooks/queries/useRoomAssignments'
 
 interface RoomAssignment {
   id: number
@@ -56,15 +46,26 @@ interface RoomAssignment {
 const DormAssignments = () => {
   const [selectedDorm, setSelectedDorm] = useState('Alpha')
   const [selectedPod, setSelectedPod] = useState(1)
-  const [rooms, setRooms] = useState<Room[]>([])
-  const [youth, setYouth] = useState<Youth[]>([])
   const [assignments, setAssignments] = useState<RoomAssignment[]>([])
-  const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
-  const [assignDialog, setAssignDialog] = useState(false)
-  const [selectedRoom, setSelectedRoom] = useState<Room | null>(null)
-  const [selectedYouthId, setSelectedYouthId] = useState('')
-  const [youthSearchQuery, setYouthSearchQuery] = useState('')
+  const [searchQuery, setSearchQuery] = useState('')
+  const [savingRooms, setSavingRooms] = useState<Set<number>>(new Set())
+  const [removeTarget, setRemoveTarget] = useState<number | null>(null)
+  const [clearAllOpen, setClearAllOpen] = useState(false)
+  const [highlightedRoom, setHighlightedRoom] = useState<number | null>(null)
+  const highlightedRowRef = useRef<HTMLTableRowElement | null>(null)
+
+  // React Query hooks
+  const { data: youth = [] } = useYouth()
+  const { data: roomAssignments = [], isLoading: loading } = useRoomAssignments()
+
+  // Sync query data to local state for optimistic updates
+  // Only update when query data changes and no saves are in progress
+  React.useEffect(() => {
+    if (savingRooms.size === 0) {
+      setAssignments(roomAssignments)
+    }
+  }, [roomAssignments])
 
   const dorms = ['Alpha', 'Bravo', 'Charlie', 'Delta']
   const podsPerDorm = {
@@ -74,231 +75,186 @@ const DormAssignments = () => {
     Delta: [1, 2],
   }
 
-  // Fetch youth and assignments on mount
-  useEffect(() => {
-    fetchYouth()
-    fetchAssignments()
-  }, [])
-
-  // Update rooms when dorm or pod changes
-  useEffect(() => {
-    generateRoomLayout()
-  }, [selectedDorm, selectedPod, assignments])
-
-  const fetchYouth = async () => {
-    try {
-      const response = await apiClient.listYouth()
-      setYouth(response.data)
-    } catch (error) {
-      console.error('Failed to fetch youth')
-    }
+  // Get assignment for a specific room
+  const getAssignmentForRoom = (roomNumber: number) => {
+    return assignments.find(
+      (a) => a.dorm === selectedDorm && a.pod === selectedPod && a.room_number === roomNumber
+    )
   }
 
-  const fetchAssignments = async () => {
-    setLoading(true)
-    try {
-      const response = await apiClient.listRoomAssignments()
-      setAssignments(response.data)
-    } catch (error: any) {
-      setError('Failed to fetch room assignments')
-    } finally {
-      setLoading(false)
-    }
+  // Get youth IDs that are already assigned to other rooms
+  const getAssignedYouthIds = () => {
+    return new Set(
+      assignments
+        .filter((a) => !(a.dorm === selectedDorm && a.pod === selectedPod))
+        .map((a) => a.youth_id)
+    )
   }
 
-  const generateRoomLayout = () => {
-    const generatedRooms: Room[] = []
-
-    if (selectedDorm === 'Charlie' || selectedDorm === 'Delta') {
-      // Charlie and Delta have 12 rooms per pod
-      for (let i = 1; i <= 12; i++) {
-        generatedRooms.push({ number: i, pod: selectedPod })
+  // Get available youth for dropdown (not assigned to rooms in other dorms/pods)
+  const getAvailableYouth = (currentRoomNumber: number) => {
+    const assignedIds = getAssignedYouthIds()
+    const currentAssignment = getAssignmentForRoom(currentRoomNumber)
+    
+    return youth.filter((y) => {
+      // Include current occupant
+      if (currentAssignment && y.id === currentAssignment.youth_id) {
+        return true
       }
-    } else {
-      // Alpha and Bravo have 12 rooms per pod
-      for (let i = 1; i <= 12; i++) {
-        generatedRooms.push({ number: i, pod: selectedPod })
-      }
-    }
-
-    // Add occupant info from assignments
-    generatedRooms.forEach((room) => {
-      const assignment = assignments.find(
-        (a) => a.dorm === selectedDorm && a.pod === selectedPod && a.room_number === room.number
-      )
-      room.occupant_id = assignment?.youth_id
+      // Exclude already assigned youth
+      return !assignedIds.has(y.id)
     })
-
-    setRooms(generatedRooms)
   }
 
-  const getOccupantName = (youthId?: number) => {
-    if (!youthId) return null
-    const youthRecord = youth.find((y) => y.id === youthId)
-    return youthRecord ? `${youthRecord.first_name} ${youthRecord.last_name}` : 'Unknown'
-  }
+  // Handle youth assignment to a room
+  const handleAssignYouth = async (roomNumber: number, youthId: number | null) => {
+    if (!youthId) return
 
-  const getAvailableYouth = () => {
-    const assignedIds = assignments.map((a) => a.youth_id)
-    return youth.filter((y) => !assignedIds.includes(y.id))
-  }
-
-  const handleAssignClick = (room: Room) => {
-    setSelectedRoom(room)
-    setSelectedYouthId('')
-    setYouthSearchQuery('')
-    setAssignDialog(true)
-  }
-
-  const handleSaveAssignment = async () => {
-    if (!selectedRoom || !selectedYouthId) {
-      setError('Please select a youth')
-      return
+    // Optimistically update the UI immediately
+    const existingAssignment = getAssignmentForRoom(roomNumber)
+    const tempId = Date.now() // Temporary ID for optimistic update
+    const newAssignment: RoomAssignment = {
+      id: tempId,
+      youth_id: youthId,
+      dorm: selectedDorm,
+      pod: selectedPod,
+      room_number: roomNumber,
     }
 
-    setLoading(true)
+    // Remove old assignment if room was occupied
+    let updatedAssignments = existingAssignment
+      ? assignments.filter(a => a.id !== existingAssignment.id)
+      : assignments
+
+    // Add new assignment
+    updatedAssignments = [...updatedAssignments, newAssignment]
+    setAssignments(updatedAssignments)
+
+    setSavingRooms(prev => new Set(prev).add(roomNumber))
     try {
-      await apiClient.createRoomAssignment({
-        youth_id: parseInt(selectedYouthId),
+      const response = await apiClient.createRoomAssignment({
+        youth_id: youthId,
         dorm: selectedDorm,
         pod: selectedPod,
-        room_number: selectedRoom.number,
+        room_number: roomNumber,
       })
-      setAssignDialog(false)
-      fetchAssignments()
-    } catch (error: any) {
+      
+      // Replace temp assignment with the real one from server
+      setAssignments(prev => 
+        prev.map(a => a.id === tempId ? response.data : a)
+      )
+    } catch (error: unknown) {
       setError(getErrorMessage(error, 'Failed to assign room'))
+      // Revert optimistic update on error
+      setAssignments(assignments)
     } finally {
-      setLoading(false)
+      setSavingRooms(prev => {
+        const newSet = new Set(prev)
+        newSet.delete(roomNumber)
+        return newSet
+      })
     }
   }
 
-  const handleRemoveIfExists = (youthId: number | null | undefined) => {
-    if (youthId && typeof youthId === 'number') {
-      handleRemoveAssignment(youthId)
-    }
-  }
-
-  const handleRemoveAssignment = async (youthId: number) => {
-    const assignment = assignments.find((a) => a.youth_id === youthId)
+  // Handle removing youth from room
+  const handleRemoveAssignment = async (roomNumber: number) => {
+    const assignment = getAssignmentForRoom(roomNumber)
     if (!assignment) return
+    setRemoveTarget(roomNumber)
+  }
 
-    if (!window.confirm('Remove this youth from their room?')) return
+  const handleConfirmRemove = async () => {
+    if (removeTarget === null) return
+    const assignment = getAssignmentForRoom(removeTarget)
+    if (!assignment) { setRemoveTarget(null); return }
 
-    setLoading(true)
+    // Optimistically remove from UI
+    const previousAssignments = assignments
+    setAssignments(prev => prev.filter(a => a.id !== assignment.id))
+    setRemoveTarget(null)
+
+    setSavingRooms(prev => new Set(prev).add(removeTarget))
     try {
       await apiClient.deleteRoomAssignment(assignment.id)
-      fetchAssignments()
-    } catch (error: any) {
+    } catch (error: unknown) {
       setError('Failed to remove assignment')
+      // Revert optimistic update on error
+      setAssignments(previousAssignments)
     } finally {
-      setLoading(false)
+      setSavingRooms(prev => {
+        const newSet = new Set(prev)
+        newSet.delete(removeTarget)
+        return newSet
+      })
+    }
+  }
+
+  // Generate list of rooms 1-12
+  const rooms = useMemo(() => {
+    return Array.from({ length: 12 }, (_, i) => i + 1)
+  }, [])
+
+  // Dorm capacity: count occupied rooms per dorm and total capacity
+  const dormCapacity = useMemo(() => {
+    const capacity: Record<string, { occupied: number; total: number }> = {}
+    for (const dorm of dorms) {
+      const pods = podsPerDorm[dorm as keyof typeof podsPerDorm] || []
+      const total = pods.length * 12 // 12 rooms per pod
+      const occupied = assignments.filter((a) => a.dorm === dorm).length
+      capacity[dorm] = { occupied, total }
+    }
+    return capacity
+  }, [assignments])
+
+  // Build a searchable list of assigned youth with their dorm/pod/room
+  const assignedYouthOptions = useMemo(() => {
+    return assignments.map((a) => {
+      const y = youth.find((y) => y.id === a.youth_id)
+      return {
+        assignment: a,
+        label: y ? `${y.last_name}, ${y.first_name}` : 'Unknown',
+        detail: `${a.dorm} Pod ${a.pod} Room ${a.room_number}`,
+      }
+    }).sort((a, b) => a.label.localeCompare(b.label))
+  }, [assignments, youth])
+
+  const handleGlobalSearch = (_: React.SyntheticEvent, option: typeof assignedYouthOptions[0] | null) => {
+    if (!option) return
+    const a = option.assignment
+    setSelectedDorm(a.dorm)
+    setSelectedPod(a.pod)
+    setSearchQuery('')
+    setHighlightedRoom(a.room_number)
+    // Scroll after React re-renders with the new dorm/pod
+    setTimeout(() => {
+      highlightedRowRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }, 100)
+    // Clear highlight after a few seconds
+    setTimeout(() => setHighlightedRoom(null), 4000)
+  }
+
+  const handleClearAll = async () => {
+    const previousAssignments = assignments
+    setAssignments([])
+    setClearAllOpen(false)
+    try {
+      await apiClient.clearAllRoomAssignments()
+    } catch (error: unknown) {
+      setError(getErrorMessage(error, 'Failed to clear assignments'))
+      setAssignments(previousAssignments)
     }
   }
 
   const handleExportPDF = async () => {
     try {
       await generateDormAssignmentsPDF(assignments, youth)
-    } catch (error: any) {
+    } catch (error: unknown) {
       setError(getErrorMessage(error, 'Failed to generate PDF'))
     }
   }
 
-  const getRoomGrid = () => {
-    const isPodOdd = selectedPod % 2 === 1
-
-    if (isPodOdd) {
-      // Odd pods: L-shaped layout with 10 vertical on left, 3 horizontal on top
-      return (
-        <Box>
-          <Box sx={{ display: 'flex', gap: 4, alignItems: 'flex-start' }}>
-            {/* Left vertical column - Rooms 10-1 (top to bottom) */}
-            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-              {rooms
-                .filter((r) => r.number >= 1 && r.number <= 10)
-                .reverse()
-                .map((room) => (
-                  <Box key={room.number} sx={{ width: 140 }}>
-                    <RoomCard
-                      room={room}
-                      occupantName={getOccupantName(room.occupant_id)}
-                      onAssign={() => handleAssignClick(room)}
-                      onRemove={() => handleRemoveIfExists(room.occupant_id)}
-                      disabled={loading}
-                    />
-                  </Box>
-                ))}
-            </Box>
-
-            {/* Back wall horizontal row - Rooms 11-12 at the top */}
-            <Box>
-              <Box sx={{ display: 'flex', gap: 1.5 }}>
-                {rooms
-                  .filter((r) => r.number >= 11)
-                  .map((room) => (
-                    <Box key={room.number} sx={{ width: 140 }}>
-                      <RoomCard
-                        room={room}
-                        occupantName={getOccupantName(room.occupant_id)}
-                        onAssign={() => handleAssignClick(room)}
-                        onRemove={() => handleRemoveIfExists(room.occupant_id)}
-                        disabled={loading}
-                      />
-                    </Box>
-                  ))}
-              </Box>
-            </Box>
-          </Box>
-        </Box>
-      )
-    } else {
-      // Even pods: Mirrored L-layout with 10 vertical on right, 3 horizontal on top
-      return (
-        <Box>
-          <Box sx={{ display: 'flex', gap: 4, alignItems: 'flex-start', flexDirection: 'row-reverse' }}>
-            {/* Right vertical column - Rooms 10-1 (top to bottom) */}
-            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-              {rooms
-                .filter((r) => r.number >= 1 && r.number <= 10)
-                .reverse()
-                .map((room) => (
-                  <Box key={room.number} sx={{ width: 140 }}>
-                    <RoomCard
-                      room={room}
-                      occupantName={getOccupantName(room.occupant_id)}
-                      onAssign={() => handleAssignClick(room)}
-                      onRemove={() => handleRemoveIfExists(room.occupant_id)}
-                      disabled={loading}
-                    />
-                  </Box>
-                ))}
-            </Box>
-
-            {/* Back wall horizontal row - Rooms 11-12 at the top */}
-            <Box>
-              <Box sx={{ display: 'flex', gap: 1.5 }}>
-                {rooms
-                  .filter((r) => r.number >= 11)
-                  .map((room) => (
-                    <Box key={room.number} sx={{ width: 140 }}>
-                      <RoomCard
-                        room={room}
-                        occupantName={getOccupantName(room.occupant_id)}
-                        onAssign={() => handleAssignClick(room)}
-                        onRemove={() => handleRemoveIfExists(room.occupant_id)}
-                        disabled={loading}
-                      />
-                    </Box>
-                  ))}
-              </Box>
-            </Box>
-          </Box>
-        </Box>
-      )
-    }
-  }
-
   return (
+    <>
     <Container maxWidth="lg" sx={{ py: 4 }}>
       <Typography variant="h4" sx={{ mb: 4, fontWeight: 600 }}>
         Dorm Room Assignments
@@ -310,7 +266,7 @@ const DormAssignments = () => {
         </Alert>
       )}
 
-      {/* Dorm and Pod Selection */}
+      {/* Controls */}
       <Grid container spacing={2} sx={{ mb: 4 }}>
         <Grid item xs={12} sm={6} md={3}>
           <FormControl fullWidth>
@@ -326,6 +282,13 @@ const DormAssignments = () => {
               {dorms.map((dorm) => (
                 <MenuItem key={dorm} value={dorm}>
                   {dorm}
+                  <Typography
+                    component="span"
+                    variant="caption"
+                    sx={{ ml: 1, color: 'text.secondary' }}
+                  >
+                    ({dormCapacity[dorm]?.occupied ?? 0}/{dormCapacity[dorm]?.total ?? 0})
+                  </Typography>
                 </MenuItem>
               ))}
             </Select>
@@ -348,6 +311,43 @@ const DormAssignments = () => {
           </FormControl>
         </Grid>
         <Grid item xs={12} sm={6} md={3}>
+          <Autocomplete
+            options={assignedYouthOptions}
+            getOptionLabel={(option) => option.label}
+            renderOption={(props, option) => (
+              <li {...props} key={`${option.assignment.id}`}>
+                <Box>
+                  <Typography variant="body2" sx={{ fontWeight: 500 }}>{option.label}</Typography>
+                  <Typography variant="caption" color="text.secondary">{option.detail}</Typography>
+                </Box>
+              </li>
+            )}
+            onChange={handleGlobalSearch}
+            inputValue={searchQuery}
+            onInputChange={(_, val) => setSearchQuery(val)}
+            filterOptions={(options, state) => {
+              const q = state.inputValue.toLowerCase()
+              if (!q) return []
+              return options.filter((o) => o.label.toLowerCase().includes(q))
+            }}
+            blurOnSelect
+            clearOnBlur
+            openOnFocus={false}
+            renderInput={(params) => (
+              <TextField
+                {...params}
+                placeholder="Find youth across all dorms..."
+                size="small"
+                InputProps={{
+                  ...params.InputProps,
+                  startAdornment: <SearchIcon sx={{ mr: 1, color: 'text.secondary' }} />,
+                }}
+              />
+            )}
+            noOptionsText={searchQuery ? 'No assigned youth found' : 'Type a name to search...'}
+          />
+        </Grid>
+        <Grid item xs={6} sm={3} md={1.5}>
           <Button
             fullWidth
             variant="contained"
@@ -358,156 +358,142 @@ const DormAssignments = () => {
             Export PDF
           </Button>
         </Grid>
+        <Grid item xs={6} sm={3} md={1.5}>
+          <Button
+            fullWidth
+            variant="outlined"
+            color="error"
+            startIcon={<DeleteSweepIcon />}
+            onClick={() => setClearAllOpen(true)}
+            disabled={assignments.length === 0}
+          >
+            Clear All
+          </Button>
+        </Grid>
       </Grid>
 
-      {/* Rooms Grid */}
-      {loading && !assignDialog ? (
+      {/* Rooms Table */}
+      {loading ? (
         <Box sx={{ display: 'flex', justifyContent: 'center', py: 4 }}>
           <CircularProgress />
         </Box>
       ) : (
-        <Paper sx={{ p: 3 }}>{getRoomGrid()}</Paper>
-      )}
+        <TableContainer component={Paper}>
+          <Table>
+            <TableHead>
+              <TableRow>
+                <TableCell width="15%"><strong>Room</strong></TableCell>
+                <TableCell width="60%"><strong>Assigned Youth</strong></TableCell>
+                <TableCell width="10%" align="center"><strong>Action</strong></TableCell>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {rooms.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={3} align="center" sx={{ py: 4 }}>
+                    <Typography color="text.secondary">
+                      No rooms found
+                    </Typography>
+                  </TableCell>
+                </TableRow>
+              ) : (
+                rooms.map((roomNumber) => {
+                  const assignment = getAssignmentForRoom(roomNumber)
+                  const availableYouth = getAvailableYouth(roomNumber)
+                  const isSaving = savingRooms.has(roomNumber)
+                  const currentYouth = assignment 
+                    ? youth.find(y => y.id === assignment.youth_id) 
+                    : null
+                  const isHighlighted = highlightedRoom === roomNumber
 
-      {/* Assignment Dialog */}
-      <Dialog open={assignDialog} onClose={() => setAssignDialog(false)} maxWidth="sm" fullWidth>
-        <DialogTitle>
-          Assign Youth to Room {selectedRoom?.number} (Pod {selectedRoom?.pod})
-        </DialogTitle>
-        <DialogContent sx={{ pt: 2 }}>
-          {selectedRoom?.occupant_id ? (
-            <Alert severity="info">This room is currently occupied by {getOccupantName(selectedRoom.occupant_id)}</Alert>
-          ) : (
-            <>
-              <Typography variant="subtitle2" sx={{ mb: 2 }}>
-                Available Youth
-              </Typography>
-              <TextField
-                fullWidth
-                placeholder="Search youth by name..."
-                size="small"
-                value={youthSearchQuery}
-                onChange={(e) => setYouthSearchQuery(e.target.value)}
-                sx={{ mb: 2 }}
-              />
-              <List sx={{ maxHeight: 300, overflow: 'auto' }}>
-                {(() => {
-                  const availableYouth = getAvailableYouth()
-                  const filteredYouth = availableYouth.filter((y) => {
-                    if (!youthSearchQuery) return true
-                    const label = `${y.first_name} ${y.last_name}`.toLowerCase()
-                    const query = youthSearchQuery.toLowerCase()
-                    // Fuzzy search: check if all characters appear in order
-                    let queryIndex = 0
-                    for (let i = 0; i < label.length && queryIndex < query.length; i++) {
-                      if (label[i] === query[queryIndex]) {
-                        queryIndex++
-                      }
-                    }
-                    return queryIndex === query.length
-                  })
-                  
-                  return filteredYouth.length > 0 ? (
-                    filteredYouth.map((y) => (
-                      <ListItem
-                        key={y.id}
-                        button
-                        selected={selectedYouthId === y.id.toString()}
-                        onClick={() => setSelectedYouthId(y.id.toString())}
-                      >
-                        <ListItemText
-                          primary={`${y.first_name} ${y.last_name}`}
-                          secondary={`ID: ${y.id}`}
+                  return (
+                    <TableRow
+                      key={roomNumber}
+                      hover
+                      ref={isHighlighted ? highlightedRowRef : undefined}
+                      sx={isHighlighted ? {
+                        bgcolor: 'warning.light',
+                        transition: 'background-color 0.3s',
+                        '& td': { fontWeight: 600 },
+                      } : undefined}
+                    >
+                      <TableCell>
+                        <Typography variant="h6" fontWeight="bold">
+                          {roomNumber}
+                        </Typography>
+                      </TableCell>
+                      <TableCell>
+                        <Autocomplete
+                          value={currentYouth}
+                          options={availableYouth}
+                          getOptionLabel={(option) => `${option.first_name} ${option.last_name}`}
+                          onChange={(_, newValue) => {
+                            if (newValue) {
+                              handleAssignYouth(roomNumber, newValue.id)
+                            }
+                          }}
+                          disabled={isSaving}
+                          disableClearable={!!currentYouth}
+                          openOnFocus
+                          renderInput={(params) => (
+                            <TextField
+                              {...params}
+                              placeholder="Select youth to assign..."
+                              size="small"
+                            />
+                          )}
+                          isOptionEqualToValue={(option, value) => option.id === value?.id}
                         />
-                      </ListItem>
-                    ))
-                  ) : (
-                    <Box sx={{ p: 2, textAlign: 'center' }}>
-                      <Typography color="textSecondary">
-                        {youthSearchQuery ? 'No matching youth found' : 'No unassigned youth available'}
-                      </Typography>
-                    </Box>
+                      </TableCell>
+                      <TableCell align="center">
+                        {assignment ? (
+                          <Tooltip title="Remove youth from room">
+                            <span>
+                              <IconButton
+                                color="error"
+                                onClick={() => handleRemoveAssignment(roomNumber)}
+                                disabled={isSaving}
+                                size="small"
+                                aria-label="Remove youth from room"
+                              >
+                                {isSaving ? <CircularProgress size={20} /> : <ClearIcon />}
+                              </IconButton>
+                            </span>
+                          </Tooltip>
+                        ) : (
+                          <Typography variant="caption" color="text.secondary">
+                            Empty
+                          </Typography>
+                        )}
+                      </TableCell>
+                    </TableRow>
                   )
-                })()}
-              </List>
-            </>
-          )}
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setAssignDialog(false)}>Cancel</Button>
-          {!selectedRoom?.occupant_id && (
-            <Button onClick={handleSaveAssignment} variant="contained" disabled={loading}>
-              Assign
-            </Button>
-          )}
-        </DialogActions>
-      </Dialog>
+                })
+              )}
+            </TableBody>
+          </Table>
+        </TableContainer>
+      )}
     </Container>
-  )
-}
 
-// Room Card Component
-const RoomCard = ({
-  room,
-  occupantName,
-  onAssign,
-  onRemove,
-  disabled,
-}: {
-  room: Room
-  occupantName?: string | null
-  onAssign: () => void
-  onRemove: () => void
-  disabled: boolean
-}) => {
-  const theme = useTheme()
-  
-  return (
-    <Card
-      sx={{
-        backgroundColor: occupantName ? theme.palette.mode === 'dark' ? theme.palette.success.dark : theme.palette.success.light : theme.palette.mode === 'dark' ? theme.palette.grey[800] : theme.palette.grey[100],
-        cursor: 'pointer',
-        transition: 'all 0.2s',
-        '&:hover': {
-          boxShadow: 2,
-          transform: 'translateY(-2px)',
-        },
-      }}
-    >
-      <CardContent sx={{ p: 1.5, '&:last-child': { pb: 1.5 } }}>
-        <Typography variant="h6" sx={{ fontWeight: 700, mb: 0.5 }}>
-          {room.number}
-        </Typography>
-        {occupantName ? (
-          <>
-            <Chip label={occupantName} size="small" color="success" sx={{ mb: 1, fontSize: '0.75rem' }} />
-            <Box sx={{ display: 'flex', gap: 0.5 }}>
-              <Button
-                size="small"
-                variant="outlined"
-                startIcon={<ClearIcon />}
-                onClick={onRemove}
-                disabled={disabled}
-                fullWidth
-              >
-                Remove
-              </Button>
-            </Box>
-          </>
-        ) : (
-          <Button
-            size="small"
-            variant="contained"
-            startIcon={<EditIcon />}
-            onClick={onAssign}
-            disabled={disabled}
-            fullWidth
-          >
-            Assign
-          </Button>
-        )}
-      </CardContent>
-    </Card>
+    <ConfirmDialog
+      open={removeTarget !== null}
+      title="Remove Assignment"
+      message={removeTarget !== null ? `Remove ${getYouthName(youth, getAssignmentForRoom(removeTarget)?.youth_id ?? 0)} from Room ${removeTarget}?` : ''}
+      confirmLabel="Remove"
+      onConfirm={handleConfirmRemove}
+      onCancel={() => setRemoveTarget(null)}
+    />
+
+    <ConfirmDialog
+      open={clearAllOpen}
+      title="Clear All Assignments"
+      message={`This will remove all ${assignments.length} room assignments across every dorm. Are you sure?`}
+      confirmLabel="Clear All"
+      onConfirm={handleClearAll}
+      onCancel={() => setClearAllOpen(false)}
+    />
+    </>
   )
 }
 

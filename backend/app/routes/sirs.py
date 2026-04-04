@@ -1,72 +1,56 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from app.database import get_db
+from app.utils.auth import get_current_user, require_role
+from app.models.user import User
 from app.models import SIR, Youth
 from app.schemas import SIRCreate, SIRUpdate, SIRResponse
+from app.services import SIRService
 from typing import List
 
 router = APIRouter()
 
 
 @router.get("/", response_model=List[SIRResponse])
-async def list_sirs(youth_id: int = None, status: str = None, db: Session = Depends(get_db)):
+async def list_sirs(
+    youth_id: int = None,
+    status: str = None,
+    skip: int = Query(0, ge=0, description="Number of records to skip"),
+    limit: int = Query(200, ge=1, le=1000, description="Maximum number of records to return"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     """Get all SIRs with optional filtering"""
-    query = db.query(SIR)
-    
+    filters = []
     if youth_id:
-        query = query.filter(SIR.youth_id == youth_id)
+        filters.append(SIR.youth_id == youth_id)
     if status:
-        query = query.filter(SIR.status == status)
-    
-    return query.all()
+        filters.append(SIR.status == status)
+    return SIRService.list(db, skip=skip, limit=limit, filters=filters)
 
 
 @router.get("/{sir_id}", response_model=SIRResponse)
-async def get_sir(sir_id: int, db: Session = Depends(get_db)):
+async def get_sir(sir_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     """Get a specific SIR"""
-    sir = db.query(SIR).filter(SIR.id == sir_id).first()
-    if not sir:
-        raise HTTPException(status_code=404, detail="SIR not found")
-    return sir
+    return SIRService.get_or_404(db, sir_id, label="SIR")
 
 
 @router.post("/", response_model=SIRResponse)
-async def create_sir(sir: SIRCreate, db: Session = Depends(get_db)):
+async def create_sir(sir: SIRCreate, db: Session = Depends(get_db), current_user: User = Depends(require_role("admin", "case_manager"))):
     """Create a new SIR (Significant Incident Report)"""
-    # Validate youth exists
-    if not db.query(Youth).filter(Youth.id == sir.youth_id).first():
+    if not db.query(Youth).filter(Youth.id == sir.youth_id, Youth.is_deleted == False).first():  # noqa: E712
         raise HTTPException(status_code=400, detail="Youth not found")
-    
-    db_sir = SIR(**sir.model_dump())
-    db.add(db_sir)
-    db.commit()
-    db.refresh(db_sir)
-    return db_sir
+    return SIRService.create(db, sir)
 
 
 @router.put("/{sir_id}", response_model=SIRResponse)
-async def update_sir(sir_id: int, sir: SIRUpdate, db: Session = Depends(get_db)):
+async def update_sir(sir_id: int, sir: SIRUpdate, db: Session = Depends(get_db), current_user: User = Depends(require_role("admin", "case_manager"))):
     """Update a SIR"""
-    db_sir = db.query(SIR).filter(SIR.id == sir_id).first()
-    if not db_sir:
-        raise HTTPException(status_code=404, detail="SIR not found")
-    
-    update_data = sir.model_dump(exclude_unset=True)
-    for field, value in update_data.items():
-        setattr(db_sir, field, value)
-    
-    db.commit()
-    db.refresh(db_sir)
-    return db_sir
+    return SIRService.update(db, sir_id, sir)
 
 
 @router.delete("/{sir_id}")
-async def delete_sir(sir_id: int, db: Session = Depends(get_db)):
+async def delete_sir(sir_id: int, db: Session = Depends(get_db), current_user: User = Depends(require_role("admin", "case_manager"))):
     """Delete a SIR"""
-    db_sir = db.query(SIR).filter(SIR.id == sir_id).first()
-    if not db_sir:
-        raise HTTPException(status_code=404, detail="SIR not found")
-    
-    db.delete(db_sir)
-    db.commit()
+    SIRService.delete(db, sir_id)
     return {"message": "SIR deleted successfully"}

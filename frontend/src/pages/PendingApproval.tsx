@@ -28,36 +28,16 @@ import {
 } from '@mui/icons-material'
 import { apiClient } from '../services/api'
 import { AuthContext } from '../context/AuthContext'
-
-interface Youth {
-  id: number
-  first_name: string
-  last_name: string
-  jsw: { id: number; first_name: string; last_name: string } | null
-  case_manager: { id: number; first_name: string; last_name: string } | null
-  therapist: { id: number; first_name: string; last_name: string } | null
-}
-
-interface Visitor {
-  id: number
-  first_name: string
-  last_name: string
-  relation_to_youth: string
-  phone: string | null
-  notes: string | null
-  status: string
-  youth_id: number
-  approval_date: string | null
-  approved_by_id: number | null
-}
+import { getYouthName } from '../utils/nameHelpers'
+import type { YouthWithRelations, PendingVisitor } from '../types'
 
 const PendingApproval: React.FC = () => {
   const authContext = useContext(AuthContext)
-  const [youthList, setYouthList] = useState<Youth[]>([])
-  const [selectedYouth, setSelectedYouth] = useState<Youth | null>(null)
-  const [pendingVisitors, setPendingVisitors] = useState<Visitor[]>([])
+  const [youthList, setYouthList] = useState<YouthWithRelations[]>([])
+  const [selectedYouth, setSelectedYouth] = useState<YouthWithRelations | null>(null)
+  const [pendingVisitors, setPendingVisitors] = useState<PendingVisitor[]>([])
   const [openAddDialog, setOpenAddDialog] = useState(false)
-  const [editingVisitor, setEditingVisitor] = useState<Visitor | null>(null)
+  const [editingVisitor, setEditingVisitor] = useState<PendingVisitor | null>(null)
   const [newVisitor, setNewVisitor] = useState({
     first_name: '',
     last_name: '',
@@ -81,7 +61,7 @@ const PendingApproval: React.FC = () => {
 
   const fetchYouthList = async () => {
     try {
-      const response = await apiClient.get('/approved-visitors/youth-with-staff/list')
+      const response = await apiClient.get<YouthWithRelations[]>('/approved-visitors/youth-with-staff/list')
       setYouthList(response.data)
     } catch (error) {
       console.error('Error fetching youth list:', error)
@@ -90,11 +70,11 @@ const PendingApproval: React.FC = () => {
 
   const fetchPendingVisitors = async (youthId?: number) => {
     try {
-      const params: any = { status: 'pending' }
+      const params: Record<string, string | number> = { status: 'pending' }
       if (youthId) {
         params.youth_id = youthId
       }
-      const response = await apiClient.get('/approved-visitors/', { params })
+      const response = await apiClient.get<PendingVisitor[]>('/approved-visitors/', { params })
       setPendingVisitors(response.data)
     } catch (error) {
       console.error('Error fetching pending visitors:', error)
@@ -124,7 +104,7 @@ const PendingApproval: React.FC = () => {
     }
   }
 
-  const handleEditVisitor = (visitor: Visitor) => {
+  const handleEditVisitor = (visitor: PendingVisitor) => {
     setEditingVisitor(visitor)
     setNewVisitor({
       first_name: visitor.first_name,
@@ -200,9 +180,8 @@ const PendingApproval: React.FC = () => {
     }
   }
 
-  const getYouthName = (youthId: number): string => {
-    const youth = youthList.find((y) => y.id === youthId)
-    return youth ? `${youth.last_name}, ${youth.first_name}` : 'Unknown'
+  const getYouthNameLocal = (youthId: number): string => {
+    return getYouthName(youthList, youthId, 'Unknown', 'last-first')
   }
 
   return (
@@ -309,7 +288,7 @@ const PendingApproval: React.FC = () => {
               ) : (
                 pendingVisitors.map((visitor) => (
                   <TableRow key={visitor.id}>
-                    <TableCell>{getYouthName(visitor.youth_id)}</TableCell>
+                    <TableCell>{getYouthNameLocal(visitor.youth_id)}</TableCell>
                     <TableCell>
                       {visitor.first_name} {visitor.last_name}
                     </TableCell>
@@ -324,6 +303,7 @@ const PendingApproval: React.FC = () => {
                         color="primary"
                         onClick={() => handleEditVisitor(visitor)}
                         title="Edit"
+                        aria-label="Edit visitor"
                       >
                         <EditIcon />
                       </IconButton>
@@ -331,6 +311,7 @@ const PendingApproval: React.FC = () => {
                         color="success"
                         onClick={() => handleApprove(visitor.id)}
                         title="Approve"
+                        aria-label="Approve visitor"
                       >
                         <ApproveIcon />
                       </IconButton>
@@ -338,6 +319,7 @@ const PendingApproval: React.FC = () => {
                         color="error"
                         onClick={() => handleReject(visitor.id)}
                         title="Reject"
+                        aria-label="Reject visitor"
                       >
                         <RejectIcon />
                       </IconButton>
