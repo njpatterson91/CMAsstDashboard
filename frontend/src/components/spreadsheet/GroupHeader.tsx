@@ -1,12 +1,19 @@
 import React, { useState } from 'react'
 import {
-  Box, Typography, IconButton, TextField, Tooltip,
+  Box, Typography, IconButton, TextField, Tooltip, Popover,
 } from '@mui/material'
+import { useTheme, alpha } from '@mui/material/styles'
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore'
 import ChevronRightIcon from '@mui/icons-material/ChevronRight'
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline'
 import AddIcon from '@mui/icons-material/Add'
 import type { SpreadsheetGroup } from '../../types/spreadsheet'
+
+const GROUP_COLOR_PALETTE = [
+  '#0073ea', '#00c875', '#e2445c', '#fdab3d', '#a25ddc',
+  '#579bfc', '#ff642e', '#cab641', '#9cd326', '#037f4c',
+  '#225091', '#bb3354', '#ff158a', '#784bd1', '#66ccff',
+]
 
 interface GroupHeaderProps {
   group: SpreadsheetGroup
@@ -16,14 +23,18 @@ interface GroupHeaderProps {
   onRename: (name: string) => void
   onDelete: () => void
   onAddRow: () => void
+  onChangeColor?: (color: string) => void
 }
 
 const GroupHeader: React.FC<GroupHeaderProps> = ({
   group, rowCount, isCollapsed,
-  onToggleCollapse, onRename, onDelete, onAddRow,
+  onToggleCollapse, onRename, onDelete, onAddRow, onChangeColor,
 }) => {
+  const theme = useTheme()
+  const isDark = theme.palette.mode === 'dark'
   const [editing, setEditing] = useState(false)
   const [name, setName] = useState(group.name)
+  const [colorAnchor, setColorAnchor] = useState<HTMLElement | null>(null)
 
   const handleSave = () => {
     if (name.trim() && name.trim() !== group.name) {
@@ -48,14 +59,15 @@ const GroupHeader: React.FC<GroupHeaderProps> = ({
         px: 1.5,
         py: 0.75,
         borderLeft: `6px solid ${groupColor}`,
-        bgcolor: '#fafafa',
-        borderBottom: '1px solid #e6e9ef',
+        bgcolor: isDark ? alpha(theme.palette.common.white, 0.03) : '#fafafa',
+        borderBottom: '1px solid',
+        borderBottomColor: 'divider',
         minHeight: 42,
         cursor: 'pointer',
         userSelect: 'none',
         transition: 'background-color 0.15s',
         '&:hover': {
-          bgcolor: '#f0f1f3',
+          bgcolor: isDark ? alpha(theme.palette.common.white, 0.06) : '#f0f1f3',
         },
         '&:hover .group-actions': {
           opacity: 1,
@@ -70,6 +82,21 @@ const GroupHeader: React.FC<GroupHeaderProps> = ({
           : <ExpandMoreIcon sx={{ fontSize: 20 }} />
         }
       </Box>
+
+      {/* Color dot — click to change group color */}
+      <Box
+        onClick={e => { e.stopPropagation(); setColorAnchor(e.currentTarget) }}
+        sx={{
+          width: 14,
+          height: 14,
+          borderRadius: '50%',
+          bgcolor: groupColor,
+          cursor: 'pointer',
+          flexShrink: 0,
+          transition: 'transform 0.15s',
+          '&:hover': { transform: 'scale(1.2)' },
+        }}
+      />
 
       {/* Group name */}
       {editing ? (
@@ -149,16 +176,52 @@ const GroupHeader: React.FC<GroupHeaderProps> = ({
         onClick={e => e.stopPropagation()}
       >
         <Tooltip title="Add item">
-          <IconButton size="small" onClick={onAddRow} sx={{ color: '#676879', '&:hover': { color: groupColor } }} aria-label="Add item">
+          <IconButton size="small" onClick={onAddRow} sx={{ color: 'text.secondary', '&:hover': { color: groupColor } }} aria-label="Add item">
             <AddIcon sx={{ fontSize: 16 }} />
           </IconButton>
         </Tooltip>
         <Tooltip title="Delete group">
-          <IconButton size="small" onClick={onDelete} sx={{ color: '#676879', '&:hover': { color: '#e2445c' } }} aria-label="Delete group">
+          <IconButton size="small" onClick={onDelete} sx={{ color: 'text.secondary', '&:hover': { color: '#e2445c' } }} aria-label="Delete group">
             <DeleteOutlineIcon sx={{ fontSize: 16 }} />
           </IconButton>
         </Tooltip>
       </Box>
+
+      {/* Color picker popover */}
+      <Popover
+        open={Boolean(colorAnchor)}
+        anchorEl={colorAnchor}
+        onClose={() => setColorAnchor(null)}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}
+        transformOrigin={{ vertical: 'top', horizontal: 'left' }}
+        PaperProps={{ sx: { borderRadius: 2, p: 1.5, boxShadow: '0 4px 16px rgba(0,0,0,0.12)' } }}
+      >
+        <Typography sx={{ fontSize: 11, fontWeight: 600, color: 'text.secondary', mb: 1, textTransform: 'uppercase' }}>
+          Group Color
+        </Typography>
+        <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: 0.75 }}>
+          {GROUP_COLOR_PALETTE.map(color => (
+            <Box
+              key={color}
+              onClick={() => {
+                onChangeColor?.(color)
+                setColorAnchor(null)
+              }}
+              sx={{
+                width: 28,
+                height: 28,
+                borderRadius: '50%',
+                bgcolor: color,
+                cursor: 'pointer',
+                border: color === groupColor ? '3px solid' : '2px solid transparent',
+                borderColor: color === groupColor ? 'text.primary' : 'transparent',
+                transition: 'transform 0.15s',
+                '&:hover': { transform: 'scale(1.15)' },
+              }}
+            />
+          ))}
+        </Box>
+      </Popover>
     </Box>
   )
 }

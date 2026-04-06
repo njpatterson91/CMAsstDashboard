@@ -1,5 +1,6 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
+  Autocomplete,
   Box,
   Container,
   Typography,
@@ -13,7 +14,7 @@ import {
 } from '@mui/material'
 import AddIcon from '@mui/icons-material/Add'
 import { apiClient } from '../services/api'
-import type { SIR, CreateSIRData } from '../types'
+import type { SIR, CreateSIRData, OffenseCategory } from '../types'
 import {
   StatusAlerts,
   TableSkeleton,
@@ -27,23 +28,23 @@ import type { ColumnDef } from '../components/common'
 import { useCrudResource } from '../hooks/useCrudResource'
 import { useYouth } from '../hooks/queries/useYouth'
 import { getYouthName } from '../utils/nameHelpers'
-import { getSeverityMapping, getStatusMapping } from '../utils/chipColors'
+import { getStatusMapping } from '../utils/chipColors'
 
 interface SirForm {
   youth_id: string
+  offense_category_id: string
   title: string
   description: string
-  severity: string
   status: string
 }
 
-const EMPTY_FORM: SirForm = { youth_id: '', title: '', description: '', severity: 'Medium', status: 'Open' }
+const EMPTY_FORM: SirForm = { youth_id: '', offense_category_id: '', title: '', description: '', status: 'Open' }
 
 const toApiData = (f: SirForm): CreateSIRData => ({
   youth_id: parseInt(f.youth_id),
-  title: f.title,
+  offense_category_id: parseInt(f.offense_category_id),
+  title: f.title || undefined,
   description: f.description || undefined,
-  severity: f.severity,
   status: f.status,
 })
 
@@ -57,14 +58,18 @@ const SIRs = () => {
     entityLabel: 'SIR',
   })
   const { data: youth = [] } = useYouth()
+  const [sirCategories, setSirCategories] = useState<OffenseCategory[]>([])
+
+  useEffect(() => {
+    apiClient.getOffenseCategories({ category_type: 'Major Offense SIR' }).then(r => {
+      setSirCategories(r.data)
+    })
+  }, [])
 
   const columns = useMemo<ColumnDef<SIR>[]>(() => [
     { header: 'Youth', render: (s) => getYouthName(youth, s.youth_id) },
-    { header: 'Title', render: (s) => s.title },
-    {
-      header: 'Severity',
-      render: (s) => { const m = getSeverityMapping(s.severity); return <Chip label={s.severity || 'N/A'} color={m.color} icon={m.icon} size="small" variant="outlined" />; },
-    },
+    { header: 'SIR Type', render: (s) => s.offense_category_name || 'N/A' },
+    { header: 'Title', render: (s) => s.title || '—' },
     {
       header: 'Status',
       render: (s) => { const m = getStatusMapping(s.status); return <Chip label={s.status} color={m.color} icon={m.icon} size="small" variant="outlined" />; },
@@ -74,9 +79,9 @@ const SIRs = () => {
   const handleEditClick = (sir: SIR) => {
     crud.openEdit(sir.id, {
       youth_id: sir.youth_id.toString(),
-      title: sir.title,
+      offense_category_id: sir.offense_category_id.toString(),
+      title: sir.title || '',
       description: sir.description || '',
-      severity: sir.severity || 'Medium',
       status: sir.status,
     })
   }
@@ -111,37 +116,56 @@ const SIRs = () => {
         title={crud.editingId ? 'Edit SIR' : 'Create SIR'}
         onClose={crud.closeDialog}
         onSave={() => crud.save(() => {
-          if (!crud.formData.youth_id || !crud.formData.title) return 'Youth and title are required'
+          if (!crud.formData.youth_id || !crud.formData.offense_category_id) return 'Youth and SIR type are required'
           return null
         })}
         loading={crud.loading}
         saveLabel={crud.editingId ? 'Update' : 'Create'}
       >
+        <Autocomplete
+          options={youth}
+          getOptionLabel={(option) => `${option.first_name} ${option.last_name}`}
+          value={youth.find((y) => y.id.toString() === crud.formData.youth_id) || null}
+          onChange={(_event, value) => {
+            crud.setFormData((f) => ({ ...f, youth_id: value ? value.id.toString() : '' }))
+          }}
+          isOptionEqualToValue={(option, value) => option.id === value.id}
+          filterOptions={(options, state) => {
+            const inputValue = state.inputValue.toLowerCase()
+            if (!inputValue) return options
+            return options.filter((option) => {
+              const label = `${option.first_name} ${option.last_name}`.toLowerCase()
+              let inputIndex = 0
+              for (let i = 0; i < label.length && inputIndex < inputValue.length; i++) {
+                if (label[i] === inputValue[inputIndex]) inputIndex++
+              }
+              return inputIndex === inputValue.length
+            })
+          }}
+          renderInput={(params) => (
+            <TextField {...params} label="Youth *" placeholder="Search youth by name..." margin="normal" />
+          )}
+          noOptionsText="No matching youth found"
+          fullWidth
+        />
         <FormControl fullWidth margin="normal">
-          <InputLabel>Youth</InputLabel>
-          <Select value={crud.formData.youth_id} label="Youth" onChange={(e) => crud.setFormData((f) => ({ ...f, youth_id: e.target.value as string }))} required>
-            {youth.map((y) => (
-              <MenuItem key={y.id} value={y.id}>{y.first_name} {y.last_name}</MenuItem>
+          <InputLabel>SIR Type *</InputLabel>
+          <Select value={crud.formData.offense_category_id} label="SIR Type *" onChange={(e) => crud.setFormData((f) => ({ ...f, offense_category_id: e.target.value as string }))} required>
+            {sirCategories.map((cat) => (
+              <MenuItem key={cat.id} value={cat.id}>{cat.category_name}</MenuItem>
             ))}
           </Select>
         </FormControl>
-        <TextField fullWidth label="Title" value={crud.formData.title}
-          onChange={(e) => crud.setFormData((f) => ({ ...f, title: e.target.value }))} margin="normal" required />
+        <TextField fullWidth label="Title (optional)" value={crud.formData.title}
+          onChange={(e) => crud.setFormData((f) => ({ ...f, title: e.target.value }))} margin="normal" />
         <TextField fullWidth label="Description" value={crud.formData.description}
           onChange={(e) => crud.setFormData((f) => ({ ...f, description: e.target.value }))} margin="normal" multiline rows={3} />
-        <FormControl fullWidth margin="normal">
-          <InputLabel>Severity</InputLabel>
-          <Select value={crud.formData.severity} label="Severity" onChange={(e) => crud.setFormData((f) => ({ ...f, severity: e.target.value as string }))}>
-            <MenuItem value="Low">Low</MenuItem>
-            <MenuItem value="Medium">Medium</MenuItem>
-            <MenuItem value="High">High</MenuItem>
-          </Select>
-        </FormControl>
         <FormControl fullWidth margin="normal">
           <InputLabel>Status</InputLabel>
           <Select value={crud.formData.status} label="Status" onChange={(e) => crud.setFormData((f) => ({ ...f, status: e.target.value as string }))}>
             <MenuItem value="Open">Open</MenuItem>
             <MenuItem value="In Progress">In Progress</MenuItem>
+            <MenuItem value="Under Review">Under Review</MenuItem>
             <MenuItem value="Closed">Closed</MenuItem>
           </Select>
         </FormControl>

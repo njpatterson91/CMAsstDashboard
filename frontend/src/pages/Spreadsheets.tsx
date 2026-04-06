@@ -3,6 +3,7 @@ import {
   Box, Typography, Button, TextField, Dialog, DialogContent, DialogActions,
   IconButton, Alert, CircularProgress, Grid,
 } from '@mui/material'
+import { useTheme, alpha } from '@mui/material/styles'
 import AddIcon from '@mui/icons-material/Add'
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline'
 import GridOnIcon from '@mui/icons-material/GridOn'
@@ -16,6 +17,8 @@ import { useConfirmDialog } from '../hooks/useConfirmDialog'
 const BOARD_COLORS = ['#0073ea', '#00c875', '#e2445c', '#fdab3d', '#a25ddc', '#579bfc', '#ff642e', '#cab641']
 
 const Spreadsheets: React.FC = () => {
+  const theme = useTheme()
+  const isDark = theme.palette.mode === 'dark'
   const { data: sheets = [], isLoading, error } = useSpreadsheets()
   const createSheet = useCreateSpreadsheet()
   const deleteSheet = useDeleteSpreadsheet()
@@ -77,21 +80,21 @@ const Spreadsheets: React.FC = () => {
     return (
       <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '50vh', flexDirection: 'column', gap: 2 }}>
         <CircularProgress size={32} sx={{ color: '#0073ea' }} />
-        <Typography sx={{ fontSize: 14, color: '#676879' }}>Loading boards...</Typography>
+        <Typography sx={{ fontSize: 14, color: 'text.secondary' }}>Loading boards...</Typography>
       </Box>
     )
   }
 
   return (
-    <Box sx={{ height: '100%', bgcolor: '#f6f7fb', overflow: 'auto' }}>
+    <Box sx={{ height: '100%', bgcolor: 'background.default', overflow: 'auto' }}>
       <Box sx={{ maxWidth: 1100, mx: 'auto', px: 4, py: 3 }}>
         {/* Page header */}
         <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 4 }}>
           <Box>
-            <Typography sx={{ fontSize: 24, fontWeight: 700, color: '#323338', lineHeight: 1.2 }}>
+            <Typography sx={{ fontSize: 24, fontWeight: 700, color: 'text.primary', lineHeight: 1.2 }}>
               Spreadsheets
             </Typography>
-            <Typography sx={{ fontSize: 14, color: '#676879', mt: 0.5 }}>
+            <Typography sx={{ fontSize: 14, color: 'text.secondary', mt: 0.5 }}>
               {sheets.length} board{sheets.length !== 1 ? 's' : ''}
             </Typography>
           </Box>
@@ -138,18 +141,18 @@ const Spreadsheets: React.FC = () => {
                 width: 80,
                 height: 80,
                 borderRadius: '20px',
-                bgcolor: '#e6e9ef',
+                bgcolor: 'action.hover',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
               }}
             >
-              <GridOnIcon sx={{ fontSize: 40, color: '#676879' }} />
+              <GridOnIcon sx={{ fontSize: 40, color: 'text.secondary' }} />
             </Box>
-            <Typography sx={{ fontSize: 20, fontWeight: 600, color: '#323338' }}>
+            <Typography sx={{ fontSize: 20, fontWeight: 600, color: 'text.primary' }}>
               No boards yet
             </Typography>
-            <Typography sx={{ fontSize: 14, color: '#676879', textAlign: 'center', maxWidth: 360 }}>
+            <Typography sx={{ fontSize: 14, color: 'text.secondary', textAlign: 'center', maxWidth: 360 }}>
               Create your first collaborative spreadsheet to start managing work visually
             </Typography>
             <Button
@@ -179,12 +182,13 @@ const Spreadsheets: React.FC = () => {
                 <Grid item xs={12} sm={6} md={4} key={sheet.id}>
                   <Box
                     sx={{
-                      bgcolor: '#fff',
+                      bgcolor: 'background.paper',
                       borderRadius: '12px',
                       overflow: 'hidden',
                       cursor: 'pointer',
                       transition: 'all 0.2s ease',
-                      border: '1px solid #e6e9ef',
+                      border: '1px solid',
+                      borderColor: 'divider',
                       '&:hover': {
                         boxShadow: '0 6px 20px rgba(0,0,0,0.08)',
                         transform: 'translateY(-2px)',
@@ -218,7 +222,7 @@ const Spreadsheets: React.FC = () => {
                             sx={{
                               fontSize: 15,
                               fontWeight: 600,
-                              color: '#323338',
+                              color: 'text.primary',
                               lineHeight: 1.3,
                               overflow: 'hidden',
                               textOverflow: 'ellipsis',
@@ -231,7 +235,7 @@ const Spreadsheets: React.FC = () => {
                             <Typography
                               sx={{
                                 fontSize: 12,
-                                color: '#676879',
+                                color: 'text.secondary',
                                 mt: 0.3,
                                 overflow: 'hidden',
                                 textOverflow: 'ellipsis',
@@ -247,8 +251,8 @@ const Spreadsheets: React.FC = () => {
                       {/* Footer: updated time + actions */}
                       <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                         <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-                          <AccessTimeIcon sx={{ fontSize: 13, color: '#c5c7d0' }} />
-                          <Typography sx={{ fontSize: 12, color: '#c5c7d0' }}>
+                          <AccessTimeIcon sx={{ fontSize: 13, color: 'text.disabled' }} />
+                          <Typography sx={{ fontSize: 12, color: 'text.disabled' }}>
                             {formatDate(sheet.updated_at)}
                           </Typography>
                         </Box>
@@ -260,8 +264,8 @@ const Spreadsheets: React.FC = () => {
                           sx={{
                             opacity: 0,
                             transition: 'opacity 0.15s',
-                            color: '#c5c7d0',
-                            '&:hover': { color: '#e2445c', bgcolor: '#ffebee' },
+                            color: 'text.disabled',
+                            '&:hover': { color: '#e2445c', bgcolor: isDark ? alpha(theme.palette.error.main, 0.1) : '#ffebee' },
                           }}
                         >
                           <DeleteOutlineIcon sx={{ fontSize: 16 }} />
@@ -287,12 +291,12 @@ const Spreadsheets: React.FC = () => {
         }}
       >
         {/* Dialog accent bar */}
-        <Box sx={{ height: 4, bgcolor: '#0073ea' }} />
+        <Box sx={{ height: 4, bgcolor: 'primary.main' }} />
         <Box sx={{ px: 3, pt: 3, pb: 1 }}>
-          <Typography sx={{ fontSize: 20, fontWeight: 700, color: '#323338' }}>
+          <Typography sx={{ fontSize: 20, fontWeight: 700, color: 'text.primary' }}>
             Create new board
           </Typography>
-          <Typography sx={{ fontSize: 13, color: '#676879', mt: 0.5 }}>
+          <Typography sx={{ fontSize: 13, color: 'text.secondary', mt: 0.5 }}>
             Start collaborating with your team
           </Typography>
         </Box>
@@ -331,7 +335,7 @@ const Spreadsheets: React.FC = () => {
             onClick={() => setDialogOpen(false)}
             sx={{
               textTransform: 'none',
-              color: '#676879',
+              color: 'text.secondary',
               fontWeight: 500,
               borderRadius: '8px',
             }}

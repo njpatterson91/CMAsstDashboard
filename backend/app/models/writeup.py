@@ -24,6 +24,7 @@ class OffenseCategory(Base):
     
     # Relationships
     writeups = relationship("Writeup", back_populates="offense_category")
+    sirs = relationship("SIR", back_populates="offense_category")
 
 
 class ResidentResponse(Base):

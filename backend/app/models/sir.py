@@ -13,12 +13,13 @@ class SIR(SoftDeleteMixin, Base):
     
     id = Column(Integer, primary_key=True, index=True)
     youth_id = Column(Integer, ForeignKey("youth.id", ondelete="CASCADE"), nullable=False, index=True)
-    title = Column(String, nullable=False)
+    offense_category_id = Column(Integer, ForeignKey("offense_categories.id", ondelete="RESTRICT"), nullable=False, index=True)
+    title = Column(String, nullable=True)
     description = Column(String, nullable=True)
-    severity = Column(String, nullable=True, index=True)  # Low, Medium, High
     status = Column(String, default="Open", index=True)  # Open, In Progress, Closed
     date_created = Column(DateTime, default=func.now())
     date_modified = Column(DateTime, default=func.now(), onupdate=func.now())
     
     # Relationships
     youth = relationship("Youth", back_populates="sirs")
+    offense_category = relationship("OffenseCategory", back_populates="sirs")

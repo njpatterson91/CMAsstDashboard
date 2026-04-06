@@ -92,6 +92,11 @@ class RowCreate(BaseModel):
     position: Optional[int] = None
 
 
+class RowUpdate(BaseModel):
+    group_id: Optional[int] = None
+    position: Optional[int] = None
+
+
 class RowResponse(BaseModel):
     id: int
     spreadsheet_id: int

@@ -190,6 +190,59 @@ class SpreadsheetService(CRUDBase[Spreadsheet, SpreadsheetCreate, SpreadsheetUpd
         db.commit()
 
     @classmethod
+    def update_row(cls, db: Session, sheet_id: int, row_id: int, group_id: Optional[int] = None, position: Optional[int] = None) -> SpreadsheetRow:
+        row = db.query(SpreadsheetRow).filter(
+            SpreadsheetRow.id == row_id,
+            SpreadsheetRow.spreadsheet_id == sheet_id,
+        ).first()
+        if not row:
+            raise HTTPException(status_code=404, detail="Row not found")
+        if group_id is not None:
+            row.group_id = group_id if group_id != 0 else None
+        if position is not None:
+            row.position = position
+        db.commit()
+        db.refresh(row)
+        return row
+
+    @classmethod
+    def duplicate_row(cls, db: Session, sheet_id: int, row_id: int, user_id: Optional[int] = None) -> SpreadsheetRow:
+        original = db.query(SpreadsheetRow).filter(
+            SpreadsheetRow.id == row_id,
+            SpreadsheetRow.spreadsheet_id == sheet_id,
+        ).first()
+        if not original:
+            raise HTTPException(status_code=404, detail="Row not found")
+        max_pos = (
+            db.query(SpreadsheetRow.position)
+            .filter(SpreadsheetRow.spreadsheet_id == sheet_id)
+            .order_by(SpreadsheetRow.position.desc())
+            .first()
+        )
+        new_row = SpreadsheetRow(
+            spreadsheet_id=sheet_id,
+            group_id=original.group_id,
+            parent_row_id=original.parent_row_id,
+            position=(max_pos[0] + 1) if max_pos else 0,
+            created_by_id=user_id,
+        )
+        db.add(new_row)
+        db.flush()
+        original_cells = db.query(SpreadsheetCell).filter(SpreadsheetCell.row_id == row_id).all()
+        for cell in original_cells:
+            new_cell = SpreadsheetCell(
+                row_id=new_row.id,
+                column_id=cell.column_id,
+                value_text=cell.value_text,
+                value_number=cell.value_number,
+                value_date=cell.value_date,
+            )
+            db.add(new_cell)
+        db.commit()
+        db.refresh(new_row)
+        return new_row
+
+    @classmethod
     def reorder_rows(cls, db: Session, sheet_id: int, ordered_ids: List[int]) -> None:
         cls.get_or_404(db, sheet_id, "Spreadsheet")
         for idx, row_id in enumerate(ordered_ids):

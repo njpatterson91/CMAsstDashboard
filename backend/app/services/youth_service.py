@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
 from fastapi import HTTPException, UploadFile
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.config import PHOTOS_DIR
 from app.models import (
@@ -145,6 +145,7 @@ class YouthService(CRUDBase[Youth, YouthCreate, YouthUpdate]):
         )
         sirs = (
             db.query(SIR)
+            .options(joinedload(SIR.offense_category))
             .filter(SIR.youth_id == youth_id, SIR.is_deleted == False)  # noqa: E712
             .order_by(SIR.date_created.desc())
             .all()
@@ -216,7 +217,7 @@ class YouthService(CRUDBase[Youth, YouthCreate, YouthUpdate]):
                     "id": s.id,
                     "title": s.title,
                     "description": s.description,
-                    "severity": s.severity,
+                    "offense_category_name": s.offense_category.category_name if s.offense_category else None,
                     "date_created": s.date_created.isoformat() if s.date_created else None,
                     "status": s.status,
                 }

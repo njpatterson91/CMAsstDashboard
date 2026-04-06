@@ -522,6 +522,14 @@ class ApiClient {
     return this.client.delete(`/spreadsheets/${sheetId}/rows/${rowId}`)
   }
 
+  async updateSpreadsheetRow(sheetId: number, rowId: number, data: { group_id?: number | null; position?: number }) {
+    return this.client.put<SpreadsheetRow>(`/spreadsheets/${sheetId}/rows/${rowId}`, data)
+  }
+
+  async duplicateSpreadsheetRow(sheetId: number, rowId: number) {
+    return this.client.post<SpreadsheetRow>(`/spreadsheets/${sheetId}/rows/${rowId}/duplicate`)
+  }
+
   async reorderRows(sheetId: number, data: ReorderData) {
     return this.client.put(`/spreadsheets/${sheetId}/rows/reorder`, data)
   }

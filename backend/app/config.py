@@ -8,11 +8,13 @@ import os
 from pathlib import Path
 from dotenv import load_dotenv
 
-# Load .env once at import time
-load_dotenv()
+# Load .env once at import time — use explicit path so it works
+# regardless of the current working directory.
+_BACKEND_DIR = Path(__file__).resolve().parent.parent
+load_dotenv(_BACKEND_DIR / ".env")
 
 # ── Paths ──────────────────────────────────────────────────────────
-BASE_DIR = Path(__file__).parent.parent.parent          # project root
+BASE_DIR = _BACKEND_DIR.parent                          # project root
 DATA_DIR = BASE_DIR / "data"
 PDFS_DIR = Path(os.getenv("PDFS_DIR", DATA_DIR / "writeup_pdfs"))
 TEMP_PDFS_DIR = Path(os.getenv("TEMP_PDFS_DIR", DATA_DIR / "temp_pdfs"))
@@ -23,7 +25,7 @@ PHOTOS_DIR = Path(os.getenv("PHOTOS_DIR", DATA_DIR / "photos"))
 # ── Database ───────────────────────────────────────────────────────
 DATABASE_URL = os.getenv(
     "DATABASE_URL",
-    f"sqlite:///{DATA_DIR / 'cm_assistant.db'}",
+    f"sqlite:///{DATA_DIR / 'cm_dashboard.db'}",
 )
 
 # ── Auth / JWT ─────────────────────────────────────────────────────

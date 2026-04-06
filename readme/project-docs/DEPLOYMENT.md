@@ -35,7 +35,7 @@ npm run build      # outputs to frontend/dist/
 Create or update `backend/.env`:
 
 ```env
-DATABASE_URL=sqlite:///./data/cm_assistant.db
+DATABASE_URL=sqlite:///../data/cm_dashboard.db
 SECRET_KEY=<generate-a-strong-random-key>
 CORS_ORIGINS=https://yourdomain.example.com
 ENVIRONMENT=production

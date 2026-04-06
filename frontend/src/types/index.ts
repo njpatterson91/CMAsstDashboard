@@ -421,9 +421,10 @@ export interface DormOccupancy {
 export interface SIR {
   id: number;
   youth_id: number;
-  title: string;
+  offense_category_id: number;
+  offense_category_name?: string;
+  title?: string;
   description?: string;
-  severity?: string;
   status: string;
   date_created?: string;
   date_modified?: string;
@@ -431,9 +432,9 @@ export interface SIR {
 
 export interface CreateSIRData {
   youth_id: number;
-  title: string;
+  offense_category_id: number;
+  title?: string;
   description?: string;
-  severity?: string;
   status?: string;
 }
 

@@ -161,14 +161,28 @@ def make_staff_data(**overrides) -> dict:
     return data
 
 
-def make_sir_data(youth_id: int, **overrides) -> dict:
+def make_sir_data(youth_id: int, offense_category_id: int, **overrides) -> dict:
     """Create SIR data with sensible defaults."""
     data = {
         "youth_id": youth_id,
+        "offense_category_id": offense_category_id,
         "title": "Test Incident",
         "description": "A test incident report",
-        "severity": "Medium",
         "status": "Open",
+    }
+    data.update(overrides)
+    return data
+
+
+def make_offense_category_data(**overrides) -> dict:
+    """Create offense category data for a Major Offense SIR."""
+    data = {
+        "category_name": "SIR - Assault",
+        "category_type": "Major Offense SIR",
+        "points": 100,
+        "description": "Physical assault",
+        "order": 1,
+        "is_active": True,
     }
     data.update(overrides)
     return data

@@ -1,0 +1,666 @@
+/* =====================================================
+   Monday.com-Inspired Custom Table Styles
+   ===================================================== */
+
+/* --- Group container --- */
+.monday-group-section {
+  margin-bottom: 0;
+  position: relative;
+}
+
+/* --- Table base --- */
+.monday-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  font-size: 14px;
+  color: var(--monday-text, #323338);
+  table-layout: fixed;
+}
+
+/* --- Header --- */
+.monday-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--monday-header-bg, #f5f6f8);
+  color: var(--monday-text-secondary, #676879);
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+  text-align: left;
+  padding: 0 12px;
+  height: 36px;
+  border-bottom: 1px solid var(--monday-border, #d0d4e4);
+  border-right: 1px solid var(--monday-border-light, #e6e9ef);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  user-select: none;
+}
+
+.monday-table thead th:last-child {
+  border-right: none;
+}
+
+/* Row number header */
+.monday-table thead th.row-num-header {
+  width: 44px;
+  min-width: 44px;
+  max-width: 44px;
+  text-align: center;
+  padding: 0;
+  background: var(--monday-header-bg, #f5f6f8);
+}
+
+/* Add column header */
+.monday-table thead th.add-col-header {
+  width: 40px;
+  min-width: 40px;
+  max-width: 40px;
+  text-align: center;
+  padding: 0;
+  cursor: pointer;
+  font-size: 16px;
+  font-weight: 400;
+  text-transform: none;
+  color: #676879;
+  transition: background-color 0.15s;
+}
+
+.monday-table thead th.add-col-header:hover {
+  background: var(--monday-hover, #e6e9ef);
+  color: var(--monday-primary, #0073ea);
+}
+
+/* Column header */
+.monday-table thead th.col-header {
+  position: relative;
+  cursor: default;
+}
+
+/* --- Body rows --- */
+.monday-table tbody tr {
+  transition: background-color 0.1s;
+}
+
+.monday-table tbody tr:hover {
+  background-color: var(--monday-hover, #f5f6f8);
+}
+
+.monday-table tbody tr:hover .monday-row-num {
+  color: var(--monday-primary, #0073ea);
+}
+
+/* --- Cells --- */
+.monday-table tbody td {
+  height: 38px;
+  padding: 0;
+  border-bottom: 1px solid var(--monday-border-light, #e6e9ef);
+  border-right: 1px solid var(--monday-border-light, #ecedf5);
+  position: relative;
+  vertical-align: middle;
+  overflow: visible;
+}
+
+.monday-table tbody td:last-child {
+  border-right: none;
+}
+
+/* Row number cell */
+.monday-table tbody td.row-num-cell {
+  width: 44px;
+  min-width: 44px;
+  max-width: 44px;
+  text-align: center;
+  background: var(--monday-header-bg, #f5f6f8);
+  border-left: 6px solid var(--group-color, #c4c4c4);
+  overflow: hidden;
+}
+
+.monday-row-num {
+  color: var(--monday-text-secondary, #676879);
+  font-size: 12px;
+  font-weight: 400;
+  transition: color 0.15s;
+}
+
+/* Header row-num left border */
+.monday-table thead th.row-num-header {
+  border-left: 6px solid var(--group-color, #c4c4c4);
+}
+
+/* Cell content wrapper */
+.monday-cell-content {
+  display: flex;
+  align-items: center;
+  height: 100%;
+  padding: 0 12px;
+  min-height: 38px;
+  cursor: default;
+  position: relative;
+}
+
+/* Selected cell */
+td.monday-cell-selected {
+  box-shadow: inset 0 0 0 2px var(--monday-primary, #0073ea);
+  z-index: 1;
+}
+
+/* Editing cell */
+td.monday-cell-editing {
+  box-shadow: inset 0 0 0 2px var(--monday-primary, #0073ea);
+  z-index: 2;
+  overflow: visible;
+  position: relative;
+}
+
+.monday-cell-editing .monday-cell-input {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 38px;
+  border: none;
+  outline: none;
+  background: var(--monday-paper, #fff);
+  font-family: inherit;
+  font-size: 14px;
+  color: var(--monday-text, #323338);
+  padding: 0 12px;
+  box-sizing: border-box;
+  z-index: 3;
+}
+
+.monday-cell-editing .monday-cell-input:focus {
+  outline: none;
+}
+
+/* Formula cell */
+.monday-cell-formula {
+  font-style: italic;
+  color: #666;
+}
+
+/* Number cell */
+.monday-cell-number .monday-cell-content {
+  justify-content: flex-end;
+  text-align: right;
+}
+
+/* --- Status cell --- */
+.monday-status-pill {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(100% - 8px);
+  margin: 0 4px;
+  height: 28px;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: opacity 0.15s;
+}
+
+.monday-status-pill:hover {
+  opacity: 0.85;
+}
+
+.monday-status-pill span {
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  text-transform: capitalize;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 8px;
+}
+
+/* Empty status cell placeholder */
+.monday-status-empty {
+  width: calc(100% - 8px);
+  margin: 0 4px;
+  height: 28px;
+  border-radius: 4px;
+  background: var(--monday-disabled, #c4c4c4);
+  cursor: pointer;
+  transition: opacity 0.15s;
+}
+.monday-status-empty:hover {
+  opacity: 0.7;
+}
+
+/* --- Person cell --- */
+.monday-person-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 100%;
+  cursor: pointer;
+  padding: 0 12px;
+}
+
+.monday-person-avatar {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.monday-person-avatar span {
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.monday-person-name {
+  font-size: 13px;
+  color: var(--monday-text, #323338);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Empty person placeholder */
+.monday-person-empty {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  color: #c4c4c4;
+  font-size: 13px;
+  padding: 0 12px;
+}
+
+.monday-person-empty-avatar {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 2px dashed #d0d4e4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* --- Status/Person Popover --- */
+.monday-cell-popover {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 100;
+  min-width: 180px;
+  max-width: 260px;
+  max-height: 280px;
+  overflow-y: auto;
+  background: var(--monday-paper, #fff);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15);
+  padding: 6px 0;
+  animation: monday-popover-in 0.12s ease-out;
+}
+
+@keyframes monday-popover-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.monday-cell-popover .popover-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--monday-text, #323338);
+  transition: background 0.1s;
+}
+
+.monday-cell-popover .popover-item:hover {
+  background: var(--monday-hover, #f5f6f8);
+}
+
+.monday-cell-popover .popover-item .status-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.monday-cell-popover .popover-item.popover-item-clear {
+  color: var(--monday-text-secondary, #676879);
+  font-style: italic;
+  border-top: 1px solid var(--monday-border-light, #e6e9ef);
+  margin-top: 2px;
+  padding-top: 8px;
+}
+
+/* --- Add Item Row --- */
+.monday-add-item-row {
+  display: flex;
+  align-items: center;
+  height: 38px;
+  padding-left: 18px;
+  border-left: 6px solid var(--group-color, #c4c4c4);
+  border-bottom: 1px solid var(--monday-border-light, #e6e9ef);
+  cursor: pointer;
+  color: var(--monday-text-secondary, #676879);
+  font-size: 14px;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  transition: background-color 0.15s ease, color 0.15s ease;
+  background: var(--monday-paper, #fff);
+}
+
+.monday-add-item-row:hover {
+  background-color: var(--monday-hover, #f5f6f8);
+  color: var(--monday-primary, #0073ea);
+}
+
+.monday-add-item-row .add-icon {
+  margin-right: 8px;
+  font-size: 16px;
+  opacity: 0.6;
+}
+
+/* --- Date cell --- */
+.monday-date-cell {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--monday-text, #323338);
+}
+
+.monday-date-empty {
+  color: var(--monday-disabled, #c4c4c4);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.monday-date-input {
+  border: none;
+  outline: none;
+  background: transparent;
+  font-family: inherit;
+  font-size: 13px;
+  color: var(--monday-text, #323338);
+  width: 100%;
+  cursor: pointer;
+}
+
+.monday-date-input::-webkit-calendar-picker-indicator {
+  cursor: pointer;
+  opacity: 0.5;
+}
+
+/* --- Scrollbar --- */
+.monday-board-body::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.monday-board-body::-webkit-scrollbar-thumb {
+  background: var(--monday-scrollbar, #c3c5cb);
+  border-radius: 3px;
+}
+.monday-board-body::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* --- Remote user editing indicator --- */
+td.monday-cell-remote-edit {
+  box-shadow: inset 0 0 0 2px #ff642e;
+}
+
+/* Overlay to close popovers */
+.monday-popover-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 99;
+}
+
+/* Table horizontal scroll container */
+.monday-table-scroll {
+  overflow-x: auto;
+  overflow-y: visible;
+}
+.monday-table-scroll::-webkit-scrollbar {
+  height: 6px;
+}
+.monday-table-scroll::-webkit-scrollbar-thumb {
+  background: var(--monday-scrollbar, #c3c5cb);
+  border-radius: 3px;
+}
+.monday-table-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* =====================================================
+   Monday.com Parity — New Styles
+   ===================================================== */
+
+/* --- Status color grid (replaces dot list for status columns) --- */
+.monday-status-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 4px;
+  padding: 8px;
+  min-width: 240px;
+}
+
+.monday-status-tile {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  color: #fff;
+  text-transform: capitalize;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 6px;
+  transition: transform 0.1s, box-shadow 0.1s;
+}
+
+.monday-status-tile:hover {
+  transform: scale(1.05);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+}
+
+.monday-status-tile-clear {
+  background: var(--monday-disabled, #c4c4c4) !important;
+  font-style: italic;
+  font-weight: 400;
+}
+
+/* --- Row selection --- */
+.monday-table tbody tr.monday-row-selected {
+  background-color: rgba(0, 115, 234, 0.08);
+}
+
+.monday-table tbody tr.monday-row-selected:hover {
+  background-color: rgba(0, 115, 234, 0.12);
+}
+
+/* --- Row dragging --- */
+.monday-table tbody tr.monday-row-dragging {
+  background: var(--monday-paper, #fff);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
+  opacity: 0.95;
+}
+
+/* --- Drag handle --- */
+.monday-drag-handle {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  cursor: grab;
+  color: var(--monday-text-secondary, #676879);
+  font-size: 16px;
+  flex-shrink: 0;
+}
+
+.monday-drag-handle:active {
+  cursor: grabbing;
+}
+
+/* --- Row checkbox --- */
+.monday-row-checkbox {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+/* Row number inner container */
+.row-num-inner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: 100%;
+  height: 100%;
+  position: relative;
+}
+
+/* Show drag handle and checkbox on row hover, hide row number */
+.monday-table tbody tr:hover .monday-drag-handle,
+.monday-table tbody tr:hover .monday-row-checkbox {
+  display: flex;
+}
+
+.monday-table tbody tr:hover .monday-row-num {
+  display: none;
+}
+
+/* When row is selected, always show checkbox and hide row number */
+.monday-table tbody tr.monday-row-selected .monday-row-checkbox {
+  display: flex;
+}
+
+.monday-table tbody tr.monday-row-selected .monday-row-num {
+  display: none;
+}
+
+/* --- Column header content --- */
+.col-header-content {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 100%;
+  position: relative;
+}
+
+.col-header-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  padding: 0 4px;
+}
+
+.col-header-name:hover {
+  color: var(--monday-primary, #0073ea);
+}
+
+/* Sort indicator */
+.col-sort-indicator {
+  display: flex;
+  align-items: center;
+  margin-left: 4px;
+  font-size: 14px;
+  color: var(--monday-primary, #0073ea);
+  flex-shrink: 0;
+}
+
+/* Sorted column header highlight */
+.monday-table thead th.col-header-sorted {
+  background: rgba(0, 115, 234, 0.06);
+}
+
+/* Column resize handle */
+.col-resize-handle {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 4px;
+  height: 100%;
+  cursor: col-resize;
+  background: transparent;
+  transition: background-color 0.15s;
+  z-index: 3;
+}
+
+.col-resize-handle:hover,
+.col-resize-handle:active {
+  background: var(--monday-primary, #0073ea);
+}
+
+/* --- Focused cell --- */
+td.monday-cell-focused {
+  box-shadow: inset 0 0 0 2px rgba(0, 115, 234, 0.4);
+  z-index: 1;
+}
+
+td.monday-cell-focused.monday-cell-selected {
+  box-shadow: inset 0 0 0 2px var(--monday-primary, #0073ea);
+}
+
+/* --- Summary row --- */
+.monday-summary-row {
+  background: var(--monday-header-bg, #f5f6f8);
+}
+
+.monday-summary-row td {
+  height: 32px;
+  font-size: 12px;
+  color: var(--monday-text-secondary, #676879);
+  border-bottom: 2px solid var(--monday-border, #d0d4e4);
+  padding: 0;
+}
+
+.monday-summary-cell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  padding: 0 8px;
+  font-weight: 500;
+  cursor: default;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.monday-summary-cell.clickable {
+  cursor: pointer;
+  transition: background-color 0.1s;
+  border-radius: 4px;
+}
+
+.monday-summary-cell.clickable:hover {
+  background: var(--monday-hover, #e6e9ef);
+}
+
+/* --- Header checkbox (select all) --- */
+.monday-table thead th.row-num-header .MuiCheckbox-root {
+  padding: 2px;
+}
+
+.monday-table thead th.row-num-header .MuiCheckbox-root svg {
+  font-size: 18px;
+}

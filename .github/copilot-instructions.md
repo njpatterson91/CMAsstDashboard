@@ -11,7 +11,7 @@ Case Manager Assistant Dashboard for a juvenile residential facility. Full-stack
 ### Backend (Python — FastAPI)
 - **Framework:** FastAPI 0.129 with Pydantic v2 schemas
 - **ORM:** SQLAlchemy 2.0 (declarative base)
-- **Database:** SQLite (file: `data/cm_assistant.db`)
+- **Database:** SQLite (file: `data/cm_dashboard.db`)
 - **Migrations:** Alembic (autogenerate from models)
 - **Auth:** JWT (access + refresh tokens) via python-jose, bcrypt password hashing
 - **Rate limiting:** slowapi

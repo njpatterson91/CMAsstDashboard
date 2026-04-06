@@ -2,6 +2,7 @@ import React, { useState, useMemo, useCallback, useRef, useEffect } from 'react'
 import {
   Box, Typography, Button, IconButton, CircularProgress, Alert,
   TextField, Tooltip, Menu, MenuItem, ListItemIcon, ListItemText,
+  Snackbar, Checkbox, Divider,
 } from '@mui/material'
 import AddIcon from '@mui/icons-material/Add'
 import ViewColumnIcon from '@mui/icons-material/ViewColumn'
@@ -15,16 +16,23 @@ import FunctionsIcon from '@mui/icons-material/Functions'
 import CalendarTodayIcon from '@mui/icons-material/CalendarToday'
 import PersonAddIcon from '@mui/icons-material/PersonAdd'
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline'
+import DragIndicatorIcon from '@mui/icons-material/DragIndicator'
+import ContentCopyIcon from '@mui/icons-material/ContentCopy'
+import FileDownloadIcon from '@mui/icons-material/FileDownload'
+import UnfoldLessIcon from '@mui/icons-material/UnfoldLess'
+import UnfoldMoreIcon from '@mui/icons-material/UnfoldMore'
 import { useTheme as useMuiTheme, alpha } from '@mui/material/styles'
+import { DragDropContext, Droppable, Draggable, type DropResult } from '@hello-pangea/dnd'
 
 import { useQueryClient } from '@tanstack/react-query'
 import { useSpreadsheet } from '../hooks/queries/useSpreadsheets'
 import { useStaff } from '../hooks/queries/useStaff'
 import {
   useUpdateSpreadsheet,
-  useCreateColumn, useUpdateColumn,
+  useCreateColumn, useUpdateColumn, useDeleteColumn,
   useCreateGroup, useUpdateGroup, useDeleteGroup,
-  useCreateRow, useDeleteRow,
+  useCreateRow, useDeleteRow, useUpdateRow, useDuplicateRow,
+  useReorderRows,
   useUpdateCell,
 } from '../hooks/mutations/useSpreadsheetMutations'
 import { useSpreadsheetWS } from '../hooks/useSpreadsheetWS'
@@ -35,6 +43,8 @@ import GroupHeader from '../components/spreadsheet/GroupHeader'
 import CommentPanel from '../components/spreadsheet/CommentPanel'
 import FormulaBar from '../components/spreadsheet/FormulaBar'
 import ConditionalFormatDialog from '../components/spreadsheet/ConditionalFormatDialog'
+import ColumnHeaderMenu from '../components/spreadsheet/ColumnHeaderMenu'
+import { useConfirmDialog } from '../hooks/useConfirmDialog'
 import type { ConditionalFormatRule } from '../components/spreadsheet/ConditionalFormatDialog'
 import type {
   ColumnConfig, SpreadsheetRowData, CreateColumnData, SpreadsheetColumn,
@@ -142,15 +152,20 @@ const SpreadsheetView: React.FC<SpreadsheetViewProps> = ({ id: rawId }) => {
   const { data: staffList = [] } = useStaff()
   const theme = useMuiTheme()
   const isDark = theme.palette.mode === 'dark'
+  const { confirm, ConfirmDialogComponent } = useConfirmDialog()
 
   const updateSheet = useUpdateSpreadsheet()
   const createColumn = useCreateColumn(id)
   const updateColumn = useUpdateColumn(id)
+  const deleteColumn = useDeleteColumn(id)
   const createGroup = useCreateGroup(id)
   const updateGroup = useUpdateGroup(id)
   const deleteGroup = useDeleteGroup(id)
   const createRow = useCreateRow(id)
   const deleteRow = useDeleteRow(id)
+  const updateRow = useUpdateRow(id)
+  const duplicateRow = useDuplicateRow(id)
+  const reorderRows = useReorderRows(id)
   const updateCell = useUpdateCell(id)
 
   // WebSocket collaboration
@@ -187,9 +202,37 @@ const SpreadsheetView: React.FC<SpreadsheetViewProps> = ({ id: rawId }) => {
   const [editValue, setEditValue] = useState('')
   const [popoverCell, setPopoverCell] = useState<PopoverCell | null>(null)
 
+  // Snackbar for error/success feedback
+  const [snackbar, setSnackbar] = useState<{ open: boolean; message: string; severity: 'error' | 'success' }>({ open: false, message: '', severity: 'error' })
+
+  // Person search in popover
+  const [personSearch, setPersonSearch] = useState('')
+
+  // Column header context menu
+  const [colMenuAnchor, setColMenuAnchor] = useState<HTMLElement | null>(null)
+  const [colMenuColumn, setColMenuColumn] = useState<SpreadsheetColumn | null>(null)
+
+  // Sort state (client-side)
+  const [sortColumn, setSortColumn] = useState<number | null>(null)
+  const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('asc')
+
+  // Row selection
+  const [selectedRows, setSelectedRows] = useState<Set<number>>(new Set())
+
+  // Focused cell (keyboard navigation — separate from editing)
+  const [focusedCell, setFocusedCell] = useState<{ rowId: number; columnId: number } | null>(null)
+
+  // Column resize
+  const [resizingCol, setResizingCol] = useState<number | null>(null)
+  const [resizeStartX, setResizeStartX] = useState(0)
+  const [resizeStartWidth, setResizeStartWidth] = useState(0)
+  const [columnWidths, setColumnWidths] = useState<Record<number, number>>({})
+
   // Refs
   const editInputRef = useRef<HTMLInputElement>(null)
   const dateInputRef = useRef<HTMLInputElement>(null)
+  const cancellingRef = useRef(false)
+  const boardBodyRef = useRef<HTMLDivElement>(null)
 
   // Handle remote cell updates via WebSocket — invalidate query to refetch latest data
   useEffect(() => {
@@ -259,6 +302,331 @@ const SpreadsheetView: React.FC<SpreadsheetViewProps> = ({ id: rawId }) => {
 
   /* ── Cell interaction handlers ─────────────────────────── */
 
+  /** Sort rows within groups (client side) */
+  const sortRows = useCallback((rows: SpreadsheetRowData[], columns: SpreadsheetColumn[]) => {
+    if (sortColumn == null) return rows
+    const col = columns.find(c => c.id === sortColumn)
+    if (!col) return rows
+    return [...rows].sort((a, b) => {
+      const va = getCellValue(a, sortColumn)
+      const vb = getCellValue(b, sortColumn)
+      const sa = va != null ? String(va) : ''
+      const sb = vb != null ? String(vb) : ''
+      if (col.column_type === 'number') {
+        const na = Number(sa) || 0
+        const nb = Number(sb) || 0
+        return sortDirection === 'asc' ? na - nb : nb - na
+      }
+      const cmp = sa.localeCompare(sb, undefined, { sensitivity: 'base' })
+      return sortDirection === 'asc' ? cmp : -cmp
+    })
+  }, [sortColumn, sortDirection])
+
+  /** Export board to CSV */
+  const exportCSV = useCallback(() => {
+    if (!sheet) return
+    const cols = sheet.columns
+    const header = cols.map(c => `"${c.name.replace(/"/g, '""')}"`).join(',')
+    const rows = allRowData.map(row =>
+      cols.map(col => {
+        const val = getCellValue(row, col.id)
+        if (val == null) return ''
+        if (col.column_type === 'person') {
+          const s = staffList.find(st => st.id === Number(val))
+          return s ? `"${s.first_name} ${s.last_name}"` : ''
+        }
+        return `"${String(val).replace(/"/g, '""')}"`
+      }).join(',')
+    ).join('\n')
+    const csv = `${header}\n${rows}`
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `${sheet.name || 'spreadsheet'}.csv`
+    a.click()
+    URL.revokeObjectURL(url)
+  }, [sheet, allRowData, staffList])
+
+  /** Copy focused cell value to clipboard */
+  const copyCell = useCallback(() => {
+    if (!focusedCell || !sheet) return
+    const row = allRowData.find(r => r._rowId === focusedCell.rowId)
+    if (!row) return
+    const col = sheet.columns.find(c => c.id === focusedCell.columnId)
+    if (!col) return
+    const val = getCellValue(row, focusedCell.columnId)
+    if (col.column_type === 'person' && val != null) {
+      const s = staffList.find(st => st.id === Number(val))
+      navigator.clipboard.writeText(s ? `${s.first_name} ${s.last_name}` : String(val))
+    } else {
+      navigator.clipboard.writeText(val != null ? String(val) : '')
+    }
+  }, [focusedCell, sheet, allRowData, staffList])
+
+  /** Paste clipboard into focused cell */
+  const pasteCell = useCallback(async () => {
+    if (!focusedCell || !sheet) return
+    const col = sheet.columns.find(c => c.id === focusedCell.columnId)
+    if (!col || col.column_type === 'formula' || col.column_type === 'person' || col.column_type === 'status' || col.column_type === 'dropdown') return
+    try {
+      const text = await navigator.clipboard.readText()
+      const cellData: Parameters<typeof updateCell.mutate>[0] = {
+        row_id: focusedCell.rowId,
+        column_id: focusedCell.columnId,
+        value_text: null,
+        value_number: null,
+        value_date: null,
+      }
+      if (col.column_type === 'number') {
+        cellData.value_number = text ? Number(text) : null
+      } else if (col.column_type === 'date') {
+        cellData.value_date = text || null
+      } else {
+        cellData.value_text = text || null
+      }
+      updateCell.mutate(cellData)
+      sendCellUpdate(focusedCell.rowId, focusedCell.columnId, text || null)
+    } catch { /* clipboard access denied */ }
+  }, [focusedCell, sheet, updateCell, sendCellUpdate])
+
+  /** Get a flat list of all visible row IDs in correct order */
+  const flatRowIds = useMemo(() => {
+    const ids: number[] = []
+    for (const section of groupedRows) {
+      if (section.group && collapsedGroups.has(section.group.id)) continue
+      for (const row of section.rows) {
+        ids.push(row._rowId as number)
+      }
+    }
+    return ids
+  }, [groupedRows, collapsedGroups])
+
+  /** Ref for handleCellDoubleClick so the keyboard useEffect can call it without hoisting issues */
+  const handleCellDoubleClickRef = useRef<(rowId: number, columnId: number) => void>(() => {})
+
+  /** Keyboard navigation */
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      // Don't handle if user is in an input field or editing
+      if (editingCell) return
+      const target = e.target as HTMLElement
+      if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) return
+      if (!sheet || !focusedCell) {
+        // If no focused cell but Ctrl+C/V, ignore
+        return
+      }
+
+      const { rowId, columnId } = focusedCell
+      const cols = sheet.columns
+
+      // Copy / Paste
+      if ((e.metaKey || e.ctrlKey) && e.key === 'c') {
+        e.preventDefault()
+        copyCell()
+        return
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key === 'v') {
+        e.preventDefault()
+        pasteCell()
+        return
+      }
+
+      // Enter: start editing
+      if (e.key === 'Enter') {
+        e.preventDefault()
+        handleCellDoubleClickRef.current(rowId, columnId)
+        return
+      }
+
+      // Delete / Backspace: clear cell
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        e.preventDefault()
+        const col = cols.find(c => c.id === columnId)
+        if (col && col.column_type !== 'formula') {
+          updateCell.mutate({
+            row_id: rowId,
+            column_id: columnId,
+            value_text: null,
+            value_number: null,
+            value_date: null,
+          })
+          sendCellUpdate(rowId, columnId, null)
+        }
+        return
+      }
+
+      // Arrow key navigation
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab'].includes(e.key)) {
+        e.preventDefault()
+        const colIdx = cols.findIndex(c => c.id === columnId)
+        const rowIdx = flatRowIds.indexOf(rowId)
+        if (colIdx < 0 || rowIdx < 0) return
+
+        let newColIdx = colIdx
+        let newRowIdx = rowIdx
+
+        if (e.key === 'ArrowRight' || (e.key === 'Tab' && !e.shiftKey)) {
+          newColIdx = Math.min(colIdx + 1, cols.length - 1)
+        } else if (e.key === 'ArrowLeft' || (e.key === 'Tab' && e.shiftKey)) {
+          newColIdx = Math.max(colIdx - 1, 0)
+        } else if (e.key === 'ArrowDown') {
+          newRowIdx = Math.min(rowIdx + 1, flatRowIds.length - 1)
+        } else if (e.key === 'ArrowUp') {
+          newRowIdx = Math.max(rowIdx - 1, 0)
+        }
+
+        const newRowId = flatRowIds[newRowIdx]
+        const newColId = cols[newColIdx].id
+        setFocusedCell({ rowId: newRowId, columnId: newColId })
+        setSelectedCell({ rowId: newRowId, columnId: newColId })
+
+        // Update formula bar
+        const row = allRowData.find(r => r._rowId === newRowId)
+        const col = cols[newColIdx]
+        if (row && col) {
+          const val = getCellValue(row, newColId)
+          setFormulaBarValue(val != null ? String(val) : null)
+          setFormulaBarCol(col.name)
+          setFormulaBarRowId(newRowId)
+          setFormulaBarColId(newColId)
+          const cellDbId = getCellDbId(row, newColId)
+          setSelectedCellId(cellDbId)
+        }
+        return
+      }
+
+      // Typing: start inline edit for text/number cells
+      if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        const col = cols.find(c => c.id === columnId)
+        if (col && (col.column_type === 'text' || col.column_type === 'number')) {
+          setEditingCell({ rowId, columnId })
+          setEditValue(e.key)
+          sendCellFocus(rowId, columnId)
+          setTimeout(() => editInputRef.current?.focus(), 0)
+        }
+      }
+    }
+
+    document.addEventListener('keydown', handleKeyDown)
+    return () => document.removeEventListener('keydown', handleKeyDown)
+  }, [editingCell, sheet, focusedCell, flatRowIds, allRowData, copyCell, pasteCell,
+    updateCell, sendCellUpdate, sendCellFocus])
+
+  /** Column resize handlers */
+  const handleResizeStart = useCallback((e: React.MouseEvent, colId: number, currentWidth: number) => {
+    e.preventDefault()
+    e.stopPropagation()
+    setResizingCol(colId)
+    setResizeStartX(e.clientX)
+    setResizeStartWidth(currentWidth)
+  }, [])
+
+  useEffect(() => {
+    if (resizingCol == null) return
+    const handleMouseMove = (e: MouseEvent) => {
+      const diff = e.clientX - resizeStartX
+      const newWidth = Math.max(60, resizeStartWidth + diff)
+      setColumnWidths(prev => ({ ...prev, [resizingCol]: newWidth }))
+    }
+    const handleMouseUp = () => {
+      if (resizingCol != null) {
+        const finalWidth = columnWidths[resizingCol] ?? resizeStartWidth
+        updateColumn.mutate({ colId: resizingCol, width: finalWidth })
+      }
+      setResizingCol(null)
+    }
+    document.addEventListener('mousemove', handleMouseMove)
+    document.addEventListener('mouseup', handleMouseUp)
+    return () => {
+      document.removeEventListener('mousemove', handleMouseMove)
+      document.removeEventListener('mouseup', handleMouseUp)
+    }
+  }, [resizingCol, resizeStartX, resizeStartWidth, columnWidths, updateColumn])
+
+  /** Row drag-and-drop */
+  const handleDragEnd = useCallback((result: DropResult) => {
+    if (!result.destination || !sheet) return
+    const sourceGroupId = result.source.droppableId
+    const destGroupId = result.destination.droppableId
+
+    // Find all rows in the destination group
+    const destSection = groupedRows.find(s =>
+      (s.group ? String(s.group.id) : 'ungrouped') === destGroupId
+    )
+    if (!destSection) return
+
+    const draggedRowId = parseInt(result.draggableId, 10)
+
+    // If moved between groups, update the row's group_id
+    if (sourceGroupId !== destGroupId) {
+      const newGroupId = destGroupId === 'ungrouped' ? 0 : parseInt(destGroupId, 10)
+      updateRow.mutate({ rowId: draggedRowId, group_id: newGroupId })
+    }
+
+    // Reorder within destination group
+    const destRowIds = destSection.rows.map(r => r._rowId as number)
+    // Remove the dragged item if it was already in
+    const filtered = destRowIds.filter(id => id !== draggedRowId)
+    // Insert at new position
+    filtered.splice(result.destination.index, 0, draggedRowId)
+    reorderRows.mutate({ ordered_ids: filtered })
+  }, [sheet, groupedRows, updateRow, reorderRows])
+
+  /** Row selection helpers */
+  const toggleRowSelect = useCallback((rowId: number, shiftKey: boolean) => {
+    setSelectedRows(prev => {
+      const next = new Set(prev)
+      if (shiftKey && prev.size > 0) {
+        // Range select
+        const lastSelected = Array.from(prev).pop()!
+        const startIdx = flatRowIds.indexOf(lastSelected)
+        const endIdx = flatRowIds.indexOf(rowId)
+        const [from, to] = startIdx < endIdx ? [startIdx, endIdx] : [endIdx, startIdx]
+        for (let i = from; i <= to; i++) {
+          next.add(flatRowIds[i])
+        }
+      } else {
+        if (next.has(rowId)) next.delete(rowId)
+        else next.add(rowId)
+      }
+      return next
+    })
+  }, [flatRowIds])
+
+  const selectAllRows = useCallback(() => {
+    if (selectedRows.size === flatRowIds.length) {
+      setSelectedRows(new Set())
+    } else {
+      setSelectedRows(new Set(flatRowIds))
+    }
+  }, [selectedRows, flatRowIds])
+
+  const deleteSelectedRows = useCallback(async () => {
+    if (selectedRows.size === 0) return
+    const ok = await confirm({
+      title: 'Delete Rows',
+      message: `Delete ${selectedRows.size} selected row${selectedRows.size > 1 ? 's' : ''}?`,
+    })
+    if (ok) {
+      for (const rowId of selectedRows) {
+        deleteRow.mutate(rowId)
+      }
+      setSelectedRows(new Set())
+    }
+  }, [selectedRows, confirm, deleteRow])
+
+  /** Collapse all / expand all */
+  const toggleAllGroups = useCallback(() => {
+    if (!sheet) return
+    const allGroupIds = sheet.groups.map(g => g.id)
+    if (collapsedGroups.size === allGroupIds.length) {
+      setCollapsedGroups(new Set())
+    } else {
+      setCollapsedGroups(new Set(allGroupIds))
+    }
+  }, [sheet, collapsedGroups])
+
   const handleCellClick = useCallback((rowId: number, columnId: number, rowIndex: number) => {
     if (!sheet) return
     const row = allRowData.find(r => r._rowId === rowId)
@@ -266,8 +634,15 @@ const SpreadsheetView: React.FC<SpreadsheetViewProps> = ({ id: rawId }) => {
     const col = sheet.columns.find(c => c.id === columnId)
     if (!col) return
 
+    // Close any open popover when clicking a different cell
+    if (popoverCell && (popoverCell.rowId !== rowId || popoverCell.columnId !== columnId)) {
+      setPopoverCell(null)
+      setPersonSearch('')
+    }
+
     // Select cell
     setSelectedCell({ rowId, columnId })
+    setFocusedCell({ rowId, columnId })
     const cellDbId = getCellDbId(row, columnId)
     setSelectedCellId(cellDbId)
     setSelectedCellLabel(`${col.name}, Row ${rowIndex + 1}`)
@@ -280,7 +655,7 @@ const SpreadsheetView: React.FC<SpreadsheetViewProps> = ({ id: rawId }) => {
     setFormulaBarIsFormula(col.column_type === 'formula')
     setFormulaBarRowId(rowId)
     setFormulaBarColId(columnId)
-  }, [sheet, allRowData])
+  }, [sheet, allRowData, popoverCell])
 
   const handleCellDoubleClick = useCallback((rowId: number, columnId: number) => {
     if (!sheet) return
@@ -316,8 +691,12 @@ const SpreadsheetView: React.FC<SpreadsheetViewProps> = ({ id: rawId }) => {
     setTimeout(() => editInputRef.current?.focus(), 0)
   }, [sheet, allRowData, sendCellFocus])
 
+  // Keep ref in sync for keyboard handler
+  handleCellDoubleClickRef.current = handleCellDoubleClick
+
   /** Commit the current inline edit */
   const commitEdit = useCallback(() => {
+    if (cancellingRef.current) return
     if (!editingCell || !sheet) return
     const { rowId, columnId } = editingCell
     const col = sheet.columns.find(c => c.id === columnId)
@@ -348,11 +727,14 @@ const SpreadsheetView: React.FC<SpreadsheetViewProps> = ({ id: rawId }) => {
 
   /** Cancel editing */
   const cancelEdit = useCallback(() => {
+    cancellingRef.current = true
     if (editingCell) {
       sendCellBlur(editingCell.rowId, editingCell.columnId)
     }
     setEditingCell(null)
     setEditValue('')
+    // Reset flag after the blur event has had time to fire
+    setTimeout(() => { cancellingRef.current = false }, 0)
   }, [editingCell, sendCellBlur])
 
   /** Handle popover selection (status/dropdown/person) */
@@ -405,12 +787,23 @@ const SpreadsheetView: React.FC<SpreadsheetViewProps> = ({ id: rawId }) => {
 
   /* ── Actions ───────────────────────────────────────────── */
 
+  const showError = useCallback((msg: string) => {
+    setSnackbar({ open: true, message: msg, severity: 'error' })
+  }, [])
+
+  const mutationErrorHandler = useMemo(() => ({
+    onError: (err: unknown) => {
+      const msg = err instanceof Error ? err.message : 'An error occurred'
+      showError(msg)
+    },
+  }), [showError])
+
   const handleAddColumn = (data: CreateColumnData) => {
-    createColumn.mutate(data)
+    createColumn.mutate(data, mutationErrorHandler)
   }
 
   const handleAddRowToGroup = (groupId?: number) => {
-    createRow.mutate({ group_id: groupId })
+    createRow.mutate({ group_id: groupId }, mutationErrorHandler)
   }
 
   const handleAddRow = () => {
@@ -419,7 +812,7 @@ const SpreadsheetView: React.FC<SpreadsheetViewProps> = ({ id: rawId }) => {
   }
 
   const handleAddGroup = () => {
-    createGroup.mutate({ name: 'New Group' })
+    createGroup.mutate({ name: 'New Group' }, mutationErrorHandler)
   }
 
   const toggleGroupCollapse = (groupId: number) => {
@@ -529,6 +922,7 @@ const SpreadsheetView: React.FC<SpreadsheetViewProps> = ({ id: rawId }) => {
       isSelected && !isEditing ? 'monday-cell-selected' : '',
       isEditing ? 'monday-cell-editing' : '',
       remoteEditor ? 'monday-cell-remote-edit' : '',
+      focusedCell?.rowId === rowId && focusedCell?.columnId === columnId && !isEditing ? 'monday-cell-focused' : '',
     ].filter(Boolean).join(' ')
 
     const cellKey = `${rowId}-${columnId}`
@@ -571,28 +965,53 @@ const SpreadsheetView: React.FC<SpreadsheetViewProps> = ({ id: rawId }) => {
               />
             )}
           </div>
-          {/* Popover */}
+          {/* Status/Dropdown Popover — Monday.com color tile grid */}
           {isPopoverOpen && (
             <>
               <div className="monday-popover-backdrop" onClick={() => setPopoverCell(null)} />
-              <div className="monday-cell-popover">
-                {options.map(opt => (
-                  <div
-                    key={opt.label}
-                    className="popover-item"
-                    onClick={(e) => { e.stopPropagation(); handlePopoverSelect(opt.label) }}
-                  >
-                    <span className="status-dot" style={{ background: opt.color || '#579bfc' }} />
-                    {opt.label}
+              <div className={`monday-cell-popover ${col.column_type === 'status' ? 'monday-status-popover' : ''}`}>
+                {col.column_type === 'status' ? (
+                  <div className="monday-status-grid">
+                    {options.map(opt => (
+                      <div
+                        key={opt.label}
+                        className="monday-status-tile"
+                        style={{ backgroundColor: opt.color || '#579bfc' }}
+                        onClick={(e) => { e.stopPropagation(); handlePopoverSelect(opt.label) }}
+                      >
+                        <span>{opt.label}</span>
+                      </div>
+                    ))}
+                    {value != null && (
+                      <div
+                        className="monday-status-tile monday-status-tile-clear"
+                        onClick={(e) => { e.stopPropagation(); handlePopoverSelect(null) }}
+                      >
+                        <span>✕</span>
+                      </div>
+                    )}
                   </div>
-                ))}
-                {value != null && (
-                  <div
-                    className="popover-item popover-item-clear"
-                    onClick={(e) => { e.stopPropagation(); handlePopoverSelect(null) }}
-                  >
-                    Clear
-                  </div>
+                ) : (
+                  <>
+                    {options.map(opt => (
+                      <div
+                        key={opt.label}
+                        className="popover-item"
+                        onClick={(e) => { e.stopPropagation(); handlePopoverSelect(opt.label) }}
+                      >
+                        <span className="status-dot" style={{ background: opt.color || '#579bfc' }} />
+                        {opt.label}
+                      </div>
+                    ))}
+                    {value != null && (
+                      <div
+                        className="popover-item popover-item-clear"
+                        onClick={(e) => { e.stopPropagation(); handlePopoverSelect(null) }}
+                      >
+                        Clear
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
             </>
@@ -653,16 +1072,42 @@ const SpreadsheetView: React.FC<SpreadsheetViewProps> = ({ id: rawId }) => {
           {/* Person popover */}
           {isPopoverOpen && (
             <>
-              <div className="monday-popover-backdrop" onClick={() => setPopoverCell(null)} />
+              <div className="monday-popover-backdrop" onClick={() => { setPopoverCell(null); setPersonSearch('') }} />
               <div className="monday-cell-popover">
-                {staffList.map(s => {
+                <div style={{ padding: '6px 8px' }}>
+                  <input
+                    type="text"
+                    placeholder="Search..."
+                    value={personSearch}
+                    onChange={e => setPersonSearch(e.target.value)}
+                    onClick={e => e.stopPropagation()}
+                    autoFocus
+                    style={{
+                      width: '100%',
+                      border: '1px solid #e6e9ef',
+                      borderRadius: 6,
+                      padding: '5px 8px',
+                      fontSize: 13,
+                      outline: 'none',
+                      boxSizing: 'border-box',
+                      fontFamily: 'inherit',
+                    }}
+                  />
+                </div>
+                {staffList
+                  .filter(s => {
+                    if (!personSearch) return true
+                    const name = `${s.first_name} ${s.last_name}`.toLowerCase()
+                    return name.includes(personSearch.toLowerCase())
+                  })
+                  .map(s => {
                   const name = `${s.first_name} ${s.last_name}`
                   const ini = name.split(' ').map(w => w.charAt(0)).slice(0, 2).join('').toUpperCase()
                   return (
                     <div
                       key={s.id}
                       className="popover-item"
-                      onClick={(e) => { e.stopPropagation(); handlePopoverSelect(s.id) }}
+                      onClick={(e) => { e.stopPropagation(); handlePopoverSelect(s.id); setPersonSearch('') }}
                     >
                       <div className="monday-person-avatar" style={{ backgroundColor: getAvatarColor(name), width: 22, height: 22 }}>
                         <span style={{ fontSize: 9 }}>{ini}</span>
@@ -674,7 +1119,7 @@ const SpreadsheetView: React.FC<SpreadsheetViewProps> = ({ id: rawId }) => {
                 {staffId && (
                   <div
                     className="popover-item popover-item-clear"
-                    onClick={(e) => { e.stopPropagation(); handlePopoverSelect(null) }}
+                    onClick={(e) => { e.stopPropagation(); handlePopoverSelect(null); setPersonSearch('') }}
                   >
                     Clear
                   </div>
@@ -808,9 +1253,14 @@ const SpreadsheetView: React.FC<SpreadsheetViewProps> = ({ id: rawId }) => {
     const columns = sheet.columns
 
     // Filter rows by search
-    const filteredRows = searchText
+    const searchFiltered = searchText
       ? rows.filter(r => rowMatchesSearch(r, columns, searchText, staffList))
       : rows
+
+    // Sort rows
+    const filteredRows = sortRows(searchFiltered, columns)
+
+    const droppableId = groupId != null ? String(groupId) : 'ungrouped'
 
     return (
       <>
@@ -818,17 +1268,42 @@ const SpreadsheetView: React.FC<SpreadsheetViewProps> = ({ id: rawId }) => {
           <table className="monday-table" style={{ '--group-color': groupColor } as React.CSSProperties}>
             <thead>
               <tr>
-                <th className="row-num-header" style={{ borderLeft: `6px solid ${groupColor}` }}>#</th>
-                {columns.map(col => (
-                  <th
-                    key={col.id}
-                    className="col-header"
-                    style={{ width: col.width || 150, minWidth: 80 }}
-                  >
-                    {col.name}
-                    <div className="col-resize-handle" />
-                  </th>
-                ))}
+                <th className="row-num-header" style={{ borderLeft: `6px solid ${groupColor}` }}>
+                  <Checkbox
+                    size="small"
+                    checked={selectedRows.size > 0 && filteredRows.every(r => selectedRows.has(r._rowId as number))}
+                    indeterminate={filteredRows.some(r => selectedRows.has(r._rowId as number)) && !filteredRows.every(r => selectedRows.has(r._rowId as number))}
+                    onChange={selectAllRows}
+                    sx={{ padding: 0, '& .MuiSvgIcon-root': { fontSize: 16 } }}
+                  />
+                </th>
+                {columns.map(col => {
+                  const w = columnWidths[col.id] ?? col.width ?? 150
+                  const isSorted = sortColumn === col.id
+                  return (
+                    <th
+                      key={col.id}
+                      className={`col-header ${isSorted ? 'col-header-sorted' : ''}`}
+                      style={{ width: w, minWidth: 80 }}
+                      onContextMenu={(e) => {
+                        e.preventDefault()
+                        setColMenuAnchor(e.currentTarget)
+                        setColMenuColumn(col)
+                      }}
+                    >
+                      <div className="col-header-content">
+                        <span className="col-header-name" onClick={(e) => { setColMenuAnchor(e.currentTarget as HTMLElement); setColMenuColumn(col) }}>
+                          {col.name}
+                          {isSorted && <span className="col-sort-indicator">{sortDirection === 'asc' ? ' ↑' : ' ↓'}</span>}
+                        </span>
+                        <div
+                          className="col-resize-handle"
+                          onMouseDown={(e) => handleResizeStart(e, col.id, w)}
+                        />
+                      </div>
+                    </th>
+                  )
+                })}
                 <th
                   className="add-col-header"
                   onClick={() => setAddColumnOpen(true)}
@@ -838,57 +1313,86 @@ const SpreadsheetView: React.FC<SpreadsheetViewProps> = ({ id: rawId }) => {
                 </th>
               </tr>
             </thead>
-            <tbody>
-              {filteredRows.map((row, idx) => {
-                const rowId = row._rowId as number
-                const rowIndex = globalRowOffset + idx
+            <Droppable droppableId={droppableId}>
+              {(provided) => (
+                <tbody ref={provided.innerRef} {...provided.droppableProps}>
+                  {filteredRows.map((row, idx) => {
+                    const rowId = row._rowId as number
+                    const rowIndex = globalRowOffset + idx
+                    const isRowSelected = selectedRows.has(rowId)
 
-                return (
-                  <tr key={rowId}>
-                    <td className="row-num-cell" style={{ '--group-color': groupColor } as React.CSSProperties}>
-                      <span className="monday-row-num">{rowIndex + 1}</span>
-                    </td>
-                    {columns.map(col => renderCellContent(row, col, rowIndex))}
-                    <td style={{ width: 40, minWidth: 40, maxWidth: 40, borderBottom: `1px solid ${theme.palette.divider}` }}>
-                      <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
-                        <Tooltip title="Delete row">
-                          <IconButton
-                            size="small"
-                            onClick={() => deleteRow.mutate(rowId)}
-                            aria-label="Delete row"
-                            sx={{
-                              opacity: 0,
-                              transition: 'opacity 0.15s',
-                              'tr:hover &': { opacity: 0.5 },
-                              '&:hover': { opacity: '1 !important', color: '#e2445c' },
-                              padding: '2px',
-                            }}
+                    return (
+                      <Draggable key={rowId} draggableId={String(rowId)} index={idx}>
+                        {(dragProvided, dragSnapshot) => (
+                          <tr
+                            ref={dragProvided.innerRef}
+                            {...dragProvided.draggableProps}
+                            className={`${isRowSelected ? 'monday-row-selected' : ''} ${dragSnapshot.isDragging ? 'monday-row-dragging' : ''}`}
                           >
-                            <DeleteOutlineIcon sx={{ fontSize: 14 }} />
-                          </IconButton>
-                        </Tooltip>
-                      </div>
-                    </td>
-                  </tr>
-                )
-              })}
-              {filteredRows.length === 0 && (
-                <tr>
-                  <td
-                    colSpan={columns.length + 2}
-                    style={{
-                      textAlign: 'center',
-                      padding: '16px',
-                      color: theme.palette.text.secondary,
-                      fontSize: 13,
-                      borderBottom: `1px solid ${theme.palette.divider}`,
-                    }}
-                  >
-                    {searchText ? 'No matching items' : 'No items in this group'}
-                  </td>
-                </tr>
+                            <td className="row-num-cell" style={{ '--group-color': groupColor } as React.CSSProperties}>
+                              <div className="row-num-inner">
+                                <span className="monday-drag-handle" {...dragProvided.dragHandleProps}>
+                                  <DragIndicatorIcon sx={{ fontSize: 14, color: 'inherit' }} />
+                                </span>
+                                <Checkbox
+                                  size="small"
+                                  checked={isRowSelected}
+                                  onClick={(e) => { e.stopPropagation(); toggleRowSelect(rowId, e.shiftKey) }}
+                                  className="monday-row-checkbox"
+                                  sx={{ padding: 0, '& .MuiSvgIcon-root': { fontSize: 16 } }}
+                                />
+                                <span className="monday-row-num">{rowIndex + 1}</span>
+                              </div>
+                            </td>
+                            {columns.map(col => renderCellContent(row, col, rowIndex))}
+                            <td style={{ width: 40, minWidth: 40, maxWidth: 40, borderBottom: `1px solid ${theme.palette.divider}` }}>
+                              <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
+                                <Tooltip title="Delete row">
+                                  <IconButton
+                                    size="small"
+                                    onClick={async () => {
+                                      const ok = await confirm({ title: 'Delete Row', message: 'Are you sure you want to delete this row?' })
+                                      if (ok) deleteRow.mutate(rowId)
+                                    }}
+                                    aria-label="Delete row"
+                                    sx={{
+                                      opacity: 0,
+                                      transition: 'opacity 0.15s',
+                                      'tr:hover &': { opacity: 0.5 },
+                                      '&:hover': { opacity: '1 !important', color: '#e2445c' },
+                                      padding: '2px',
+                                    }}
+                                  >
+                                    <DeleteOutlineIcon sx={{ fontSize: 14 }} />
+                                  </IconButton>
+                                </Tooltip>
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                      </Draggable>
+                    )
+                  })}
+                  {provided.placeholder}
+                  {filteredRows.length === 0 && (
+                    <tr>
+                      <td
+                        colSpan={columns.length + 2}
+                        style={{
+                          textAlign: 'center',
+                          padding: '16px',
+                          color: theme.palette.text.secondary,
+                          fontSize: 13,
+                          borderBottom: `1px solid ${theme.palette.divider}`,
+                        }}
+                      >
+                        {searchText ? 'No matching items' : 'No items in this group'}
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
               )}
-            </tbody>
+            </Droppable>
           </table>
         </div>
 
@@ -1101,6 +1605,19 @@ const SpreadsheetView: React.FC<SpreadsheetViewProps> = ({ id: rawId }) => {
               </IconButton>
             </span>
           </Tooltip>
+          <Tooltip title={collapsedGroups.size === (sheet?.groups?.length ?? 0) ? 'Expand All' : 'Collapse All'}>
+            <IconButton
+              size="small"
+              onClick={toggleAllGroups}
+              aria-label="Toggle all groups"
+              sx={{ color: 'text.secondary', width: 32, height: 32, '&:hover': { bgcolor: 'action.hover', color: 'primary.main' } }}
+            >
+              {collapsedGroups.size === (sheet?.groups?.length ?? 0)
+                ? <UnfoldMoreIcon sx={{ fontSize: 17 }} />
+                : <UnfoldLessIcon sx={{ fontSize: 17 }} />
+              }
+            </IconButton>
+          </Tooltip>
 
           <Box sx={{ width: '1px', height: 18, bgcolor: 'divider', mx: 0.5 }} />
 
@@ -1132,7 +1649,35 @@ const SpreadsheetView: React.FC<SpreadsheetViewProps> = ({ id: rawId }) => {
               <ListItemIcon><FunctionsIcon fontSize="small" /></ListItemIcon>
               <ListItemText>{showFormulaBar ? 'Hide' : 'Show'} Formula Bar</ListItemText>
             </MenuItem>
+            <Divider />
+            <MenuItem onClick={() => { setMoreMenuAnchor(null); exportCSV() }}>
+              <ListItemIcon><FileDownloadIcon fontSize="small" /></ListItemIcon>
+              <ListItemText>Export CSV</ListItemText>
+            </MenuItem>
           </Menu>
+
+          {/* Bulk action bar */}
+          {selectedRows.size > 0 && (
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, ml: 1, px: 1.5, py: 0.25, bgcolor: 'primary.main', borderRadius: '6px' }}>
+              <Typography sx={{ fontSize: 12, fontWeight: 600, color: '#fff' }}>
+                {selectedRows.size} selected
+              </Typography>
+              <Tooltip title="Delete selected">
+                <IconButton size="small" onClick={deleteSelectedRows} sx={{ color: '#fff', '&:hover': { color: '#ffcdd2' } }}>
+                  <DeleteOutlineIcon sx={{ fontSize: 16 }} />
+                </IconButton>
+              </Tooltip>
+              <Tooltip title="Duplicate selected">
+                <IconButton
+                  size="small"
+                  onClick={() => { for (const rowId of selectedRows) { duplicateRow.mutate(rowId) } setSelectedRows(new Set()) }}
+                  sx={{ color: '#fff', '&:hover': { color: '#c8e6c9' } }}
+                >
+                  <ContentCopyIcon sx={{ fontSize: 16 }} />
+                </IconButton>
+              </Tooltip>
+            </Box>
+          )}
         </Box>
       </Box>
 
@@ -1148,7 +1693,9 @@ const SpreadsheetView: React.FC<SpreadsheetViewProps> = ({ id: rawId }) => {
       )}
 
       {/* ===== BOARD BODY — Grouped Sections ===== */}
+      <DragDropContext onDragEnd={handleDragEnd}>
       <Box
+        ref={boardBodyRef}
         className="monday-board-body"
         sx={{
           flex: 1,
@@ -1156,6 +1703,8 @@ const SpreadsheetView: React.FC<SpreadsheetViewProps> = ({ id: rawId }) => {
           px: 3,
           py: 2,
         }}
+        tabIndex={0}
+        onKeyDown={() => {}}
       >
         {/* Empty state when no columns exist */}
         {sheet.columns.length === 0 && (
@@ -1203,9 +1752,14 @@ const SpreadsheetView: React.FC<SpreadsheetViewProps> = ({ id: rawId }) => {
                   rowCount={section.rows.length}
                   isCollapsed={isCollapsed}
                   onToggleCollapse={() => groupId && toggleGroupCollapse(groupId)}
-                  onRename={(name) => groupId && updateGroup.mutate({ groupId, name })}
-                  onDelete={() => groupId && deleteGroup.mutate(groupId)}
+                  onRename={(name) => groupId && updateGroup.mutate({ groupId, name }, mutationErrorHandler)}
+                  onDelete={async () => {
+                    if (!groupId) return
+                    const ok = await confirm({ title: 'Delete Group', message: 'This will ungroup all items in this group. Continue?' })
+                    if (ok) deleteGroup.mutate(groupId, mutationErrorHandler)
+                  }}
                   onAddRow={() => handleAddRowToGroup(groupId)}
+                  onChangeColor={(color) => groupId && updateGroup.mutate({ groupId, color }, mutationErrorHandler)}
                 />
               ) : groupedRows.length > 1 ? (
                 <Box
@@ -1301,8 +1855,40 @@ const SpreadsheetView: React.FC<SpreadsheetViewProps> = ({ id: rawId }) => {
           </Box>
         )}
       </Box>
+      </DragDropContext>
 
       {/* ===== DIALOGS & PANELS ===== */}
+      <ColumnHeaderMenu
+        anchorEl={colMenuAnchor}
+        open={Boolean(colMenuAnchor)}
+        onClose={() => { setColMenuAnchor(null); setColMenuColumn(null) }}
+        columnName={colMenuColumn?.name || ''}
+        onRename={(name) => {
+          if (colMenuColumn) updateColumn.mutate({ colId: colMenuColumn.id, name })
+          setColMenuAnchor(null); setColMenuColumn(null)
+        }}
+        onDelete={async () => {
+          if (!colMenuColumn) return
+          const ok = await confirm({ title: `Delete column "${colMenuColumn.name}"?`, message: 'This action cannot be undone.' })
+          if (ok) deleteColumn.mutate(colMenuColumn.id)
+          setColMenuAnchor(null); setColMenuColumn(null)
+        }}
+        onSortAsc={() => {
+          if (colMenuColumn) { setSortColumn(colMenuColumn.id); setSortDirection('asc') }
+          setColMenuAnchor(null); setColMenuColumn(null)
+        }}
+        onSortDesc={() => {
+          if (colMenuColumn) { setSortColumn(colMenuColumn.id); setSortDirection('desc') }
+          setColMenuAnchor(null); setColMenuColumn(null)
+        }}
+        onConditionalFormat={() => {
+          if (colMenuColumn) {
+            setCondFormatColumn(colMenuColumn)
+            setCondFormatOpen(true)
+          }
+          setColMenuAnchor(null); setColMenuColumn(null)
+        }}
+      />
       <AddColumnDialog
         open={addColumnOpen}
         onClose={() => setAddColumnOpen(false)}
@@ -1324,6 +1910,23 @@ const SpreadsheetView: React.FC<SpreadsheetViewProps> = ({ id: rawId }) => {
         existingRules={condFormatRules}
         onSave={handleSaveCondFormat}
       />
+
+      {/* Error/success snackbar */}
+      <Snackbar
+        open={snackbar.open}
+        autoHideDuration={4000}
+        onClose={() => setSnackbar(prev => ({ ...prev, open: false }))}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
+      >
+        <Alert
+          severity={snackbar.severity}
+          onClose={() => setSnackbar(prev => ({ ...prev, open: false }))}
+          sx={{ borderRadius: 2 }}
+        >
+          {snackbar.message}
+        </Alert>
+      </Snackbar>
+      {ConfirmDialogComponent}
     </Box>
   )
 }

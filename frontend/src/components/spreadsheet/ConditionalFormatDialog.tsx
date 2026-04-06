@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useState, useEffect } from 'react'
 import {
   Dialog, DialogContent, DialogActions,
   Button, TextField, Select, MenuItem, FormControl,
@@ -47,6 +47,11 @@ const ConditionalFormatDialog: React.FC<ConditionalFormatDialogProps> = ({
   open, onClose, column, existingRules, onSave,
 }) => {
   const [rules, setRules] = useState<ConditionalFormatRule[]>(existingRules)
+
+  // Sync rules when dialog reopens with different rules
+  useEffect(() => {
+    setRules(existingRules)
+  }, [existingRules])
 
   const handleAddRule = () => {
     setRules([...rules, {

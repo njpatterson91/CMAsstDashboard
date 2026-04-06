@@ -150,6 +150,28 @@ export const useDeleteRow = (sheetId: number) => {
   })
 }
 
+export const useUpdateRow = (sheetId: number) => {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ rowId, ...data }: { rowId: number; group_id?: number | null; position?: number }) => {
+      const res = await apiClient.updateSpreadsheetRow(sheetId, rowId, data)
+      return res.data
+    },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['spreadsheet', sheetId] }) },
+  })
+}
+
+export const useDuplicateRow = (sheetId: number) => {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async (rowId: number) => {
+      const res = await apiClient.duplicateSpreadsheetRow(sheetId, rowId)
+      return res.data
+    },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['spreadsheet', sheetId] }) },
+  })
+}
+
 export const useReorderRows = (sheetId: number) => {
   const qc = useQueryClient()
   return useMutation({

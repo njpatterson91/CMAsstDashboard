@@ -70,11 +70,7 @@ class SIRStatus(str, enum.Enum):
     CLOSED = "Closed"
 
 
-class SIRSeverity(str, enum.Enum):
-    LOW = "Low"
-    MEDIUM = "Medium"
-    HIGH = "High"
-    CRITICAL = "Critical"
+
 
 
 # ──────────────────────────────────────────────

@@ -25,7 +25,7 @@ import {
   Autocomplete,
   TextField,
 } from '@mui/material'
-import { useTheme } from '@mui/material/styles'
+import { useTheme, alpha } from '@mui/material/styles'
 import {
   Add as AddIcon,
   Close as CloseIcon,
@@ -91,6 +91,74 @@ const Visitations: React.FC = () => {
 
   const { saturday, sunday } = getUpcomingWeekend()
 
+  // Slot configuration: 6 families max per slot
+  const SLOT_CAPACITY = 6
+  const SLOT_LABELS: Record<string, string> = {
+    sat_ss: 'Sat - Staff Secure',
+    sat_hw: 'Sat - Hardware Secure',
+    sun_ss: 'Sun - Staff Secure',
+    sun_hw: 'Sun - Hardware Secure',
+  }
+
+  const getSecurityType = (youth: Youth): string => {
+    return youth.security_level === 'Hardware Secure' ? 'hw' : 'ss'
+  }
+
+  // Count unique families (youth) per slot from existing visitations
+  const getSlotFamilyCounts = () => {
+    const slots: Record<string, Set<number>> = {
+      sat_ss: new Set(), sat_hw: new Set(),
+      sun_ss: new Set(), sun_hw: new Set(),
+    }
+    existingVisitations
+      .filter(v => {
+        const d = v.visit_date.split('T')[0]
+        return d === saturday || d === sunday
+      })
+      .forEach(v => {
+        const d = v.visit_date.split('T')[0]
+        const y = youths.find(youth => youth.id === v.youth_id)
+        if (!y) return
+        const type = getSecurityType(y)
+        if (d === saturday) slots[`sat_${type}`].add(v.youth_id)
+        if (d === sunday) slots[`sun_${type}`].add(v.youth_id)
+      })
+    return {
+      sat_ss: slots.sat_ss.size, sat_hw: slots.sat_hw.size,
+      sun_ss: slots.sun_ss.size, sun_hw: slots.sun_hw.size,
+    }
+  }
+
+  const slotCounts = getSlotFamilyCounts()
+
+  // Check if a slot can accept a new family
+  const canScheduleInSlot = (day: 'saturday' | 'sunday'): boolean => {
+    if (!selectedYouth) return false
+    const date = day === 'saturday' ? saturday : sunday
+    const type = getSecurityType(selectedYouth)
+    const slotKey = `${day.substring(0, 3)}_${type}` as keyof typeof slotCounts
+    // Already in this slot (existing or local visitors)?
+    const hasExisting = existingVisitations.some(v =>
+      v.youth_id === selectedYouth.id && v.visit_date.split('T')[0] === date
+    )
+    const localVisitors = day === 'saturday' ? saturdayVisitors : sundayVisitors
+    if (hasExisting || localVisitors.length > 0) return true
+    return (slotCounts[slotKey] ?? 0) < SLOT_CAPACITY
+  }
+
+  const getSlotLabel = (): string => {
+    if (!selectedYouth) return ''
+    return selectedYouth.security_level === 'Hardware Secure' ? 'Hardware Secure' : 'Staff Secure'
+  }
+
+  const getSlotRemaining = (day: 'saturday' | 'sunday'): number => {
+    if (!selectedYouth) return SLOT_CAPACITY
+    const type = getSecurityType(selectedYouth)
+    const slotKey = `${day.substring(0, 3)}_${type}` as keyof typeof slotCounts
+    const count = slotCounts[slotKey] ?? 0
+    return SLOT_CAPACITY - count
+  }
+
   const loadApprovedVisitors = async (youthId: number) => {
     try {
       const response = await apiClient.listApprovedVisitors({ youth_id: youthId, is_active: true })
@@ -152,6 +220,11 @@ const Visitations: React.FC = () => {
   }
 
   const handleAddVisitor = (day: 'saturday' | 'sunday', visitorId: number) => {
+    if (!canScheduleInSlot(day)) {
+      setError(`The ${getSlotLabel()} slot for ${day === 'saturday' ? 'Saturday' : 'Sunday'} is full (${SLOT_CAPACITY} families maximum).`)
+      return
+    }
+
     const visitor = approvedVisitors.find(v => v.id === visitorId)
     if (!visitor) return
 
@@ -378,6 +451,40 @@ const Visitations: React.FC = () => {
         </Typography>
       </Card>
 
+      {/* Slot Capacity Overview */}
+      <Card sx={{ mb: 3, p: 3 }}>
+        <Typography variant="h6" sx={{ fontWeight: 600, mb: 2 }}>
+          Slot Availability
+        </Typography>
+        <Grid container spacing={2}>
+          {Object.entries(SLOT_LABELS).map(([key, label]) => {
+            const count = slotCounts[key as keyof typeof slotCounts]
+            const isFull = count >= SLOT_CAPACITY
+            return (
+              <Grid item xs={6} md={3} key={key}>
+                <Paper sx={{
+                  p: 2,
+                  textAlign: 'center',
+                  border: '2px solid',
+                  borderColor: isFull ? 'error.main' : 'success.main',
+                  backgroundColor: isFull
+                    ? alpha(theme.palette.error.main, 0.08)
+                    : alpha(theme.palette.success.main, 0.08),
+                }}>
+                  <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>{label}</Typography>
+                  <Typography variant="h5" sx={{ color: isFull ? 'error.main' : 'success.main', fontWeight: 700 }}>
+                    {count}/{SLOT_CAPACITY}
+                  </Typography>
+                  <Typography variant="caption" color="textSecondary">
+                    {isFull ? 'FULL' : `${SLOT_CAPACITY - count} remaining`}
+                  </Typography>
+                </Paper>
+              </Grid>
+            )
+          })}
+        </Grid>
+      </Card>
+
       {/* Existing Visitations */}
       <Card sx={{ p: 3 }}>
         <Typography variant="h6" sx={{ mb: 2, fontWeight: 600 }}>
@@ -416,9 +523,17 @@ const Visitations: React.FC = () => {
                 <Grid item xs={12} md={6} key={item.youth_id}>
                   <Paper sx={{ p: 2, position: 'relative' }}>
                     <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1 }}>
-                      <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
-                        {getYouthName(youths, item.youth_id)}
-                      </Typography>
+                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                        <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+                          {getYouthName(youths, item.youth_id)}
+                        </Typography>
+                        <Chip
+                          label={youths.find(y => y.id === item.youth_id)?.security_level === 'Hardware Secure' ? 'HW' : 'SS'}
+                          size="small"
+                          color={youths.find(y => y.id === item.youth_id)?.security_level === 'Hardware Secure' ? 'error' : 'primary'}
+                          variant="outlined"
+                        />
+                      </Box>
                       <IconButton 
                         size="small" 
                         color="primary"
@@ -507,21 +622,40 @@ const Visitations: React.FC = () => {
 
           {selectedYouth && (
             <>
-              <Typography variant="h6" sx={{ mb: 2, fontWeight: 600 }}>
+              <Typography variant="h6" sx={{ mb: 1, fontWeight: 600 }}>
                 {selectedYouth.first_name} {selectedYouth.last_name}
               </Typography>
+              <Box sx={{ display: 'flex', gap: 2, mb: 2, alignItems: 'center', flexWrap: 'wrap' }}>
+                <Chip
+                  label={getSlotLabel()}
+                  color={selectedYouth.security_level === 'Hardware Secure' ? 'error' : 'primary'}
+                  size="small"
+                />
+                <Typography variant="body2" color="textSecondary">
+                  Sat: {getSlotRemaining('saturday')}/{SLOT_CAPACITY} spots
+                  {' • '}
+                  Sun: {getSlotRemaining('sunday')}/{SLOT_CAPACITY} spots
+                </Typography>
+              </Box>
 
               <Grid container spacing={3}>
                 {/* Saturday */}
                 <Grid item xs={12} md={6}>
                   <Paper sx={{ p: 2, backgroundColor: theme.palette.mode === 'dark' ? 'grey.900' : 'grey.50' }}>
                     <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1 }}>
-                      Saturday - {new Date(saturday).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+                      Saturday ({getSlotLabel()}) - {new Date(saturday).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
                     </Typography>
                     <Divider sx={{ mb: 2 }} />
 
+                    {/* Slot full warning */}
+                    {!canScheduleInSlot('saturday') && (
+                      <Alert severity="warning" sx={{ mb: 1 }} variant="outlined">
+                        Slot full — {SLOT_CAPACITY} families maximum
+                      </Alert>
+                    )}
+
                     {/* Add Visitor Dropdown */}
-                    {getAvailableVisitors('saturday').length > 0 && (
+                    {getAvailableVisitors('saturday').length > 0 && canScheduleInSlot('saturday') && (
                       <FormControl fullWidth size="small" sx={{ mb: 2 }}>
                         <Select
                           displayEmpty
@@ -578,12 +712,19 @@ const Visitations: React.FC = () => {
                 <Grid item xs={12} md={6}>
                   <Paper sx={{ p: 2, backgroundColor: theme.palette.mode === 'dark' ? 'grey.900' : 'grey.50' }}>
                     <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1 }}>
-                      Sunday - {new Date(sunday).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+                      Sunday ({getSlotLabel()}) - {new Date(sunday).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
                     </Typography>
                     <Divider sx={{ mb: 2 }} />
 
+                    {/* Slot full warning */}
+                    {!canScheduleInSlot('sunday') && (
+                      <Alert severity="warning" sx={{ mb: 1 }} variant="outlined">
+                        Slot full — {SLOT_CAPACITY} families maximum
+                      </Alert>
+                    )}
+
                     {/* Add Visitor Dropdown */}
-                    {getAvailableVisitors('sunday').length > 0 && (
+                    {getAvailableVisitors('sunday').length > 0 && canScheduleInSlot('sunday') && (
                       <FormControl fullWidth size="small" sx={{ mb: 2 }}>
                         <Select
                           displayEmpty

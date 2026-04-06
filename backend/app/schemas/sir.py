@@ -5,14 +5,14 @@ from pydantic import BaseModel, ConfigDict, Field
 from datetime import datetime
 from typing import Optional
 
-from app.models.enums import SIRStatus, SIRSeverity
+from app.models.enums import SIRStatus
 
 
 class SIRBase(BaseModel):
     youth_id: int
-    title: str = Field(..., max_length=255)
+    offense_category_id: int
+    title: Optional[str] = Field(None, max_length=255)
     description: Optional[str] = Field(None, max_length=5000)
-    severity: Optional[SIRSeverity] = None
     status: Optional[SIRStatus] = SIRStatus.OPEN
 
 
@@ -21,14 +21,15 @@ class SIRCreate(SIRBase):
 
 
 class SIRUpdate(BaseModel):
+    offense_category_id: Optional[int] = None
     title: Optional[str] = Field(None, max_length=255)
     description: Optional[str] = Field(None, max_length=5000)
-    severity: Optional[SIRSeverity] = None
     status: Optional[SIRStatus] = None
 
 
 class SIRResponse(SIRBase):
     id: int
+    offense_category_name: Optional[str] = None
     date_created: datetime
     date_modified: datetime
     

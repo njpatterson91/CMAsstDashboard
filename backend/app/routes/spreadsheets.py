@@ -12,7 +12,7 @@ from app.schemas.spreadsheet import (
     SpreadsheetCreate, SpreadsheetUpdate, SpreadsheetResponse, SpreadsheetDetail,
     ColumnCreate, ColumnUpdate, ColumnResponse,
     GroupCreate, GroupUpdate, GroupResponse,
-    RowCreate, RowResponse, RowWithCells,
+    RowCreate, RowUpdate, RowResponse, RowWithCells,
     CellUpdate, CellResponse, BulkCellUpdate,
     CommentCreate, CommentUpdate, CommentResponse,
     ReorderPayload,
@@ -224,6 +224,27 @@ async def reorder_rows(
 ):
     SpreadsheetService.reorder_rows(db, sheet_id, data.ordered_ids)
     return {"message": "Rows reordered"}
+
+
+@router.put("/{sheet_id}/rows/{row_id}", response_model=RowResponse)
+async def update_row(
+    sheet_id: int,
+    row_id: int,
+    data: RowUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(_require_spreadsheets),
+):
+    return SpreadsheetService.update_row(db, sheet_id, row_id, group_id=data.group_id, position=data.position)
+
+
+@router.post("/{sheet_id}/rows/{row_id}/duplicate", response_model=RowResponse, status_code=201)
+async def duplicate_row(
+    sheet_id: int,
+    row_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(_require_spreadsheets),
+):
+    return SpreadsheetService.duplicate_row(db, sheet_id, row_id, user_id=current_user.id)
 
 
 # ── Cell updates ──────────────────────────────────────────────

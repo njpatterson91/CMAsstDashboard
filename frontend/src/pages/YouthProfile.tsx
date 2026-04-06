@@ -699,7 +699,7 @@ export default function YouthProfile(props: YouthProfileProps) {
                           primary={
                             <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                               <Typography variant="subtitle1">{sir.title}</Typography>
-                              <Chip label={sir.severity || 'N/A'} size="small" color="error" />
+                              <Chip label={sir.status || 'N/A'} size="small" color="error" />
                             </Box>
                           }
                           secondary={
