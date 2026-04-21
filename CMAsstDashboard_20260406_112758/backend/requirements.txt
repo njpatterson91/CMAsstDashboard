@@ -23,7 +23,7 @@ pandas==3.0.0
 openpyxl==3.1.5
 
 # Config
-python-dotenv==1.2.1
+python-dotenv==1.2.2
 
 # Search (Knowledge Base)
 meilisearch==0.40.0
